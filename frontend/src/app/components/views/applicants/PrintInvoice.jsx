@@ -1,6 +1,9 @@
 import { X } from "lucide-react";
 import { Btn } from "../../shared/ui";
 import stampUrl from "../../../../assets/stamp.jpeg";
+import logoUrl from "../../../../assets/icon.png";
+import logoDataUri from "../../../../assets/icon.png?inline";
+import stampDataUri from "../../../../assets/stamp.jpeg?inline";
 
 function PrintInvoice({ invoice, onClose }) {
   if (!invoice) return null;
@@ -16,7 +19,7 @@ function PrintInvoice({ invoice, onClose }) {
   const taxLabel = invoice.taxType === "Percentage" ? ` (${Number(invoice.taxValue || 0)}%)` : "";
   const grandTotal = netTotal + taxAmount;
 
-  const handlePrint = async () => {
+  const handlePrint = () => {
     const printWindow = window.open("", "_blank", "width=800,height=1000");
     if (!printWindow) {
       alert("The print window was blocked. Please allow pop-ups for this site and try again.");
@@ -25,14 +28,6 @@ function PrintInvoice({ invoice, onClose }) {
 
     // The print document is written into a blank window with no access to the
     // app's asset URLs, so the logo has to be inlined as a base64 data URI.
-    let logoDataUri = "";
-    try {
-      const { default: inlineLogo } = await import("../../../../assets/icon.png?inline");
-      logoDataUri = inlineLogo;
-    } catch {
-      logoDataUri = "";
-    }
-
     const logoMarkup = logoDataUri
       ? `<img class="company-logo" src="${logoDataUri}" alt="Health Planning Consultancies" />`
       : "";
@@ -41,22 +36,12 @@ function PrintInvoice({ invoice, onClose }) {
     // and signed off. Both images are inlined the same way as the logo because
     // the detached print window cannot resolve the app's asset URLs.
     const isPaid = Number(invoice.paidAmount || 0) > 0;
-    let signatureMarkup = "";
-    if (isPaid) {
-      let stampDataUri = "";
-      try {
-        const stampModule = await import("../../../../assets/stamp.jpeg?inline");
-        stampDataUri = stampModule.default;
-      } catch {
-        stampDataUri = "";
-      }
-      if (stampDataUri) {
-        signatureMarkup = `
+    const signatureMarkup = isPaid && stampDataUri
+      ? `
         <div class="signature-figures">
           <img class="company-stamp" src="${stampDataUri}" alt="Company stamp" />
-        </div>`;
-      }
-    }
+        </div>`
+      : "";
 
     let serviceRows = "";
     serviceList.forEach((item, i) => {
