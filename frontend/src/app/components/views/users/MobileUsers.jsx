@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, Lock, LockOpen, Trash2, Search, X, ChevronLeft, ChevronRight, AlertCircle, Users, RefreshCw, Eye, EyeOff, Check, Wand2, Zap, Ban, Sparkles, Gauge, Timer, Award, TrendingUp, BookOpen, ClipboardList, Target } from "lucide-react";
-import { Avatar, Btn, BouncingDots, Card, Input, Modal, SearchableSelect, StatusBadge } from "../../shared/ui";
-import { getAppUsers, saveAppUser, deleteAppUser, resetAppUserPassword, resetAppUserDeviceId, getAppUserDetail, changeAppUserPlan, blockAppUser, unblockAppUser, changeAIAllowed, getUserKpi } from "../../../../services/appUserService";
+import { Plus, Lock, LockOpen, Trash2, Search, X, ChevronLeft, ChevronRight, AlertCircle, Users, RefreshCw, Eye, EyeOff, Check, Wand2, Zap, Ban, Sparkles, Gauge, Timer, Award, TrendingUp, BookOpen, ClipboardList, Target, MoreHorizontal, GraduationCap } from "lucide-react";
+import { Avatar, Btn, BouncingDots, Card, ConfirmDialog, Input, Modal, SearchableSelect, StatusBadge } from "../../shared/ui";
+import { getAppUsers, saveAppUser, deleteAppUser, resetAppUserPassword, resetAppUserDeviceId, getAppUserDetail, changeAppUserPlan, blockAppUser, unblockAppUser, changeAIAllowed, getUserKpi, getAppUserCourses, addAppUserCourse, deleteAppUserCourse } from "../../../../services/appUserService";
 import { getActiveApplicants } from "../../../../services/applicantService";
+import { getAllCourses } from "../../../../services/courseService";
 
 const todayISO = () => new Date().toISOString().slice(0, 10);
 /** 5400 seconds → "1h 30m" / "45m" / "<1m" */
@@ -62,6 +63,39 @@ function KpiTile({ icon, label, value, sub, color = "#C41E3A" }) {
   );
 }
 
+/** Label/value pair used in the user side pane. */
+function InfoItem({ label, value, mono = false }) {
+  return (
+    <div className="flex flex-col gap-0.5 min-w-0">
+      <span className="text-[10px] font-semibold text-[#A0AEC0] uppercase tracking-wide">{label}</span>
+      <span className={`text-sm text-[#1A202C] break-words ${mono ? "font-mono text-xs" : ""}`}>
+        {value || value === 0 ? value : "—"}
+      </span>
+    </div>
+  );
+}
+
+/** One action row inside the user side pane. */
+function PaneAction({ icon, iconColor = "#C41E3A", label, hint, onClick, disabled = false }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="w-full flex items-center gap-3 rounded-xl border border-[rgba(0,0,0,0.07)] bg-white px-3 py-2.5 text-left hover:bg-[#F7FAFC] hover:border-[rgba(0,0,0,0.12)] transition disabled:opacity-40 disabled:cursor-not-allowed"
+    >
+      <span
+        className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0"
+        style={{ backgroundColor: `${iconColor}1F`, color: iconColor }}
+      >{icon}</span>
+      <span className="flex flex-col min-w-0">
+        <span className="text-sm font-medium text-[#1A202C]">{label}</span>
+        {hint && <span className="text-[11px] text-[#A0AEC0] truncate">{hint}</span>}
+      </span>
+    </button>
+  );
+}
+
 export function MobileUsersScreen() {
   const pageSize = 20;
   const [rows, setRows] = useState([]);
@@ -106,6 +140,16 @@ export function MobileUsersScreen() {
   const [kpiLoading, setKpiLoading] = useState(false);
   const [kpiError, setKpiError] = useState("");
   const planCloseTimer = useRef(null);
+  const [paneUser, setPaneUser] = useState(null);
+  const [courseTarget, setCourseTarget] = useState(null);
+  const [userCourses, setUserCourses] = useState([]);
+  const [coursesLoading, setCoursesLoading] = useState(false);
+  const [coursesError, setCoursesError] = useState("");
+  const [allCourses, setAllCourses] = useState([]);
+  const [selectedCourseId, setSelectedCourseId] = useState(null);
+  const [courseBusy, setCourseBusy] = useState(false);
+  const [courseMessage, setCourseMessage] = useState("");
+  const [deleteCourseTarget, setDeleteCourseTarget] = useState(null);
 
   const planPreview = (() => {
     const from = parseDate(planFrom);
@@ -133,8 +177,10 @@ export function MobileUsersScreen() {
     getAppUsers({ pageNumber: page, pageSize, searchTerm: debouncedSearch })
       .then((res) => {
         if (cancelled) return;
-        setRows(res.data ?? []);
+        const next = res.data ?? [];
+        setRows(next);
         setTotalRecords(res.totalRecords ?? 0);
+        setPaneUser((prev) => (prev ? next.find((r) => r.appUserId === prev.appUserId) ?? prev : prev));
       })
       .catch((err) => {
         if (cancelled) return;
@@ -217,6 +263,7 @@ export function MobileUsersScreen() {
     try {
       const msg = await deleteAppUser(deleteTarget.appUserId);
       setMessage(msg || "User deleted successfully.");
+      if (paneUser?.appUserId === deleteTarget.appUserId) setPaneUser(null);
       setDeleteTarget(null);
       load();
     } catch (err) {
@@ -475,6 +522,90 @@ export function MobileUsersScreen() {
     setPlanTarget(null);
   }
 
+  async function refreshUserCourses(appUserId) {
+    const res = await getAppUserCourses(appUserId);
+    setUserCourses(Array.isArray(res?.courses) ? res.courses : []);
+  }
+
+  /** Opens the courses manager for one user and loads the catalogue once. */
+  async function openCourses(u) {
+    setCourseTarget(u);
+    setUserCourses([]);
+    setCoursesError("");
+    setCourseMessage("");
+    setSelectedCourseId(null);
+    setDeleteCourseTarget(null);
+    setCoursesLoading(true);
+    try {
+      const [enrolled, catalogue] = await Promise.all([
+        getAppUserCourses(u.appUserId),
+        allCourses.length ? Promise.resolve(null) : getAllCourses({ pageNumber: 1, pageSize: 500, searchTerm: "" })
+      ]);
+      if (enrolled && enrolled.succeeded === false && enrolled.message) {
+        setCoursesError(enrolled.message);
+      } else {
+        setUserCourses(Array.isArray(enrolled?.courses) ? enrolled.courses : []);
+      }
+      if (Array.isArray(catalogue?.data)) setAllCourses(catalogue.data);
+    } catch (err) {
+      setCoursesError(err instanceof Error ? err.message : "Failed to load courses.");
+    } finally {
+      setCoursesLoading(false);
+    }
+  }
+
+  async function handleAddCourse() {
+    if (!courseTarget || !selectedCourseId) return;
+    setCourseBusy(true);
+    setCourseMessage("");
+    try {
+      const res = await addAppUserCourse(courseTarget.appUserId, selectedCourseId);
+      const ok = res && typeof res === "object" ? res.succeeded !== false : true;
+      if (!ok) {
+        setCourseMessage(res?.message || "Failed to assign the course.");
+        return;
+      }
+      setSelectedCourseId(null);
+      setCourseMessage(res?.message || "Course assigned.");
+      await refreshUserCourses(courseTarget.appUserId);
+      load();
+    } catch (err) {
+      setCourseMessage(err instanceof Error ? err.message : "Failed to assign the course.");
+    } finally {
+      setCourseBusy(false);
+    }
+  }
+
+  async function handleDeleteCourse() {
+    if (!courseTarget || !deleteCourseTarget) return;
+    setCourseBusy(true);
+    setCourseMessage("");
+    try {
+      const res = await deleteAppUserCourse(courseTarget.appUserId, deleteCourseTarget.courseId);
+      const ok = res && typeof res === "object" ? res.succeeded !== false : true;
+      if (!ok) {
+        setCourseMessage(res?.message || "Failed to remove the course.");
+        return;
+      }
+      setCourseMessage(res?.message || "Course removed.");
+      setDeleteCourseTarget(null);
+      await refreshUserCourses(courseTarget.appUserId);
+      load();
+    } catch (err) {
+      setCourseMessage(err instanceof Error ? err.message : "Failed to remove the course.");
+      setDeleteCourseTarget(null);
+    } finally {
+      setCourseBusy(false);
+    }
+  }
+
+  const availableCourses = allCourses
+    .filter((c) => !userCourses.some((uc) => Number(uc.courseId) === Number(c.courseId)))
+    .map((c) => ({
+      id: c.courseId,
+      label: `${c.courseName || "Untitled course"}${c.courseCode ? ` · ${c.courseCode}` : ""}`
+    }));
+
   const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize));
   const safePage = Math.min(page, totalPages);
   const start = (safePage - 1) * pageSize;
@@ -524,14 +655,18 @@ export function MobileUsersScreen() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[rgba(0,0,0,0.06)] bg-[#F7FAFC]">
-                {["Name", "Username", "Registration No.", "Course", "App ID", "Device", "Status", "AI Access", "Last Login", "Actions"].map(h => (
+                {["Name", "Username", "Registration No.", "Course", "App ID", "Device", "Status", "AI Access", "Last Login", "Details"].map(h => (
                   <th key={h} className="text-left px-4 py-3 text-[11px] font-semibold text-[#718096] uppercase tracking-wide">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {rows.map(u => (
-                <tr key={u.appUserId} className="border-b border-[rgba(0,0,0,0.04)] hover:bg-[#F7FAFC] transition-colors">
+                <tr
+                  key={u.appUserId}
+                  onClick={() => setPaneUser(u)}
+                  className={`border-b border-[rgba(0,0,0,0.04)] cursor-pointer transition-colors ${paneUser?.appUserId === u.appUserId ? "bg-[#FFF5F6]" : "hover:bg-[#F7FAFC]"}`}
+                >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <Avatar initials={initials(u)} />
@@ -554,40 +689,11 @@ export function MobileUsersScreen() {
                   </td>
                   <td className="px-4 py-3 text-[#718096] text-xs font-mono">{u.loginOn ? new Date(u.loginOn).toLocaleString() : "—"}</td>
                   <td className="px-4 py-3">
-                    <div className="flex gap-1">
-                      <button onClick={() => openKpi(u)} className="p-1.5 text-[#718096] hover:text-[#C41E3A] hover:bg-red-50 rounded-lg transition" title="View KPI (reading time, exercises, tests)"><Gauge size={14} /></button>
-                      <button onClick={() => openReset(u)} className="p-1.5 text-[#718096] hover:text-blue-600 hover:bg-blue-50 rounded-lg transition" title="Change Password"><Lock size={14} /></button>
-                      <button
-                        onClick={() => { setMessage(""); setDeviceResetTarget(u); }}
-                        disabled={!u.deviceId}
-                        className="p-1.5 text-[#718096] hover:text-[#C41E3A] hover:bg-red-50 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
-                        title={u.deviceId ? "Reset Device Id" : "No device bound"}
-                      ><RefreshCw size={14} /></button>
-                      <button
-                        onClick={() => { setMessage(""); openPlan(u); }}
-                        className="p-1.5 text-[#718096] hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
-                        title="Change Plan (Trial/Pro)"
-                      ><Zap size={14} /></button>
-                      <button
-                        onClick={() => handleToggleAI(u)}
-                        className={`p-1.5 rounded-lg transition ${u.isAIAllowed === false ? "text-[#718096] hover:text-violet-600 hover:bg-violet-50" : "text-violet-600 bg-violet-50 hover:bg-violet-100"}`}
-                        title={u.isAIAllowed === false ? "AI disabled — click to allow AI" : "AI enabled — click to restrict AI"}
-                      ><Sparkles size={14} /></button>
-                      {u.status ? (
-                        <button
-                          onClick={() => { setMessage(""); setBlockTarget(u); }}
-                          className="p-1.5 text-[#718096] hover:text-[#C41E3A] hover:bg-red-50 rounded-lg transition"
-                          title="Block User"
-                        ><Ban size={14} /></button>
-                      ) : (
-                        <button
-                          onClick={() => { setMessage(""); setBlockTarget(u); }}
-                          className="p-1.5 text-[#718096] hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
-                          title="Unlock User"
-                        ><LockOpen size={14} /></button>
-                      )}
-                      <button onClick={() => { setMessage(""); setDeleteTarget(u); }} className="p-1.5 text-[#718096] hover:text-red-600 hover:bg-red-50 rounded-lg transition" title="Delete User"><Trash2 size={14} /></button>
-                    </div>
+                    <button
+                      onClick={() => setPaneUser(u)}
+                      className="p-1.5 text-[#718096] hover:text-[#C41E3A] hover:bg-red-50 rounded-lg transition"
+                      title="Open details and actions"
+                    ><MoreHorizontal size={16} /></button>
                   </td>
                 </tr>
               ))}
@@ -628,6 +734,114 @@ export function MobileUsersScreen() {
           </div>
         </div>
       </Card>
+      {/* ── User side pane ───────────────────────────────────────── */}
+      {paneUser && (
+        <div className="fixed inset-0 z-40">
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setPaneUser(null)} />
+          <aside className="absolute right-0 top-0 h-full w-full sm:w-[430px] bg-white shadow-2xl overflow-y-auto flex flex-col">
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-3 px-5 py-4 bg-white border-b border-[rgba(0,0,0,0.08)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <Avatar initials={initials(paneUser)} size="md" />
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold text-[#1A202C] truncate">{displayName(paneUser)}</h2>
+                  <p className="text-xs text-[#718096] font-mono truncate">{paneUser.userName || "—"}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setPaneUser(null)}
+                className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition"
+                title="Close details"
+              ><X size={18} /></button>
+            </div>
+            <div className="px-5 py-5 flex flex-col gap-6">
+              <section className="flex flex-col gap-2.5">
+                <h3 className="text-[11px] font-semibold text-[#718096] uppercase tracking-wide">Basic information</h3>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-[rgba(0,0,0,0.07)] bg-[#F7FAFC] p-4">
+                  <InfoItem label="Registration No" value={paneUser.registrationNo} />
+                  <InfoItem label="App ID" value={paneUser.appUserId} mono />
+                  <InfoItem label="Mobile" value={paneUser.mobile} />
+                  <InfoItem label="Email" value={paneUser.email} />
+                  <div className="col-span-2"><InfoItem label="Course" value={paneUser.course} /></div>
+                  <div className="col-span-2"><InfoItem label="Device" value={paneUser.deviceId} mono /></div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] font-semibold text-[#A0AEC0] uppercase tracking-wide">Status</span>
+                    <div><StatusBadge status={paneUser.status ? "Active" : "Inactive"} /></div>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] font-semibold text-[#A0AEC0] uppercase tracking-wide">AI Access</span>
+                    <span className={`inline-flex w-fit items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${paneUser.isAIAllowed === false ? "bg-gray-100 text-gray-500" : "bg-violet-50 text-violet-600"}`}>
+                      <Sparkles size={11} /> {paneUser.isAIAllowed === false ? "Restricted" : "Allowed"}
+                    </span>
+                  </div>
+                  <div className="col-span-2"><InfoItem label="Last Login" value={paneUser.loginOn ? new Date(paneUser.loginOn).toLocaleString() : "—"} /></div>
+                </div>
+              </section>
+              <section className="flex flex-col gap-2.5">
+                <h3 className="text-[11px] font-semibold text-[#718096] uppercase tracking-wide">Actions</h3>
+                <div className="flex flex-col gap-2">
+                  <PaneAction
+                    icon={<GraduationCap size={16} />}
+                    iconColor="#2563EB"
+                    label="Registered courses"
+                    hint="View, add or remove courses"
+                    onClick={() => openCourses(paneUser)}
+                  />
+                  <PaneAction
+                    icon={<Gauge size={16} />}
+                    iconColor="#0891B2"
+                    label="View KPI"
+                    hint="Reading time, exercises and tests"
+                    onClick={() => openKpi(paneUser)}
+                  />
+                  <PaneAction
+                    icon={<Lock size={16} />}
+                    iconColor="#2563EB"
+                    label="Change password"
+                    hint="Set a new mobile login password"
+                    onClick={() => { setMessage(""); openReset(paneUser); }}
+                  />
+                  <PaneAction
+                    icon={<RefreshCw size={16} />}
+                    iconColor="#C41E3A"
+                    label="Reset device id"
+                    hint={paneUser.deviceId ? "Unlink the currently bound device" : "No device bound"}
+                    disabled={!paneUser.deviceId}
+                    onClick={() => { setMessage(""); setDeviceResetTarget(paneUser); }}
+                  />
+                  <PaneAction
+                    icon={<Zap size={16} />}
+                    iconColor="#16A34A"
+                    label="Change plan"
+                    hint="Set trial or pro dates"
+                    onClick={() => { setMessage(""); openPlan(paneUser); }}
+                  />
+                  <PaneAction
+                    icon={<Sparkles size={16} />}
+                    iconColor="#7C3AED"
+                    label={paneUser.isAIAllowed === false ? "Allow AI access" : "Restrict AI access"}
+                    hint={paneUser.isAIAllowed === false ? "AI features are currently blocked" : "AI features are currently allowed"}
+                    onClick={() => handleToggleAI(paneUser)}
+                  />
+                  <PaneAction
+                    icon={paneUser.status ? <Ban size={16} /> : <LockOpen size={16} />}
+                    iconColor={paneUser.status ? "#C41E3A" : "#16A34A"}
+                    label={paneUser.status ? "Block user" : "Unlock user"}
+                    hint={paneUser.status ? "Suspend this account immediately" : "Restore access to this account"}
+                    onClick={() => { setMessage(""); setBlockTarget(paneUser); }}
+                  />
+                  <PaneAction
+                    icon={<Trash2 size={16} />}
+                    iconColor="#DC2626"
+                    label="Delete user"
+                    hint="Permanently remove this account"
+                    onClick={() => { setMessage(""); setDeleteTarget(paneUser); }}
+                  />
+                </div>
+              </section>
+            </div>
+          </aside>
+        </div>
+      )}
       {/* ── User KPI ─────────────────────────────────────────────── */}
       {kpiTarget && (
         <Modal title={`KPI — ${displayName(kpiTarget)}`} onClose={() => setKpiTarget(null)} className="max-w-2xl">
@@ -886,6 +1100,103 @@ export function MobileUsersScreen() {
           </div>
         </Modal>
       )}
+      {/* ── Registered courses ──────────────────────────────────── */}
+      {courseTarget && (
+        <Modal
+          title={`Registered Courses — ${displayName(courseTarget)}`}
+          onClose={() => setCourseTarget(null)}
+          className="max-w-2xl"
+        >
+          <div className="flex flex-col gap-4">
+            <p className="text-xs text-[#718096] -mt-1">
+              Courses available to {displayName(courseTarget)} ({courseTarget.userName}) in the mobile app. Remove a course or assign a new one below.
+            </p>
+            {courseMessage && (
+              <div className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-2">{courseMessage}</div>
+            )}
+            {coursesLoading && <BouncingDots label="Loading courses…" />}
+            {!coursesLoading && coursesError && (
+              <div className="flex items-center gap-2 text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2.5">
+                <AlertCircle size={14} /> {coursesError}
+              </div>
+            )}
+            {!coursesLoading && !coursesError && (
+              <>
+                <section className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Assigned courses</h4>
+                    <span className="text-[11px] text-[#718096]">{userCourses.length} course{userCourses.length === 1 ? "" : "s"}</span>
+                  </div>
+                  {userCourses.length === 0 ? (
+                    <p className="text-xs text-gray-400 py-4 text-center rounded-xl border border-[rgba(0,0,0,0.06)] bg-[#F7FAFC]">
+                      No courses assigned yet.
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
+                      {userCourses.map((c) => (
+                        <div key={c.courseId} className="flex items-center justify-between gap-3 rounded-xl border border-[rgba(0,0,0,0.07)] bg-white px-3 py-2.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="h-8 w-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                              <BookOpen size={15} />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-[#1A202C] truncate">{c.courseName || "Untitled course"}</p>
+                              <p className="text-[11px] text-[#718096]">
+                                {c.courseCode ? `Code ${c.courseCode} · ` : ""}{c.questions ?? 0} questions · {c.materialCount ?? 0} materials
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => setDeleteCourseTarget(c)}
+                            className="p-1.5 text-[#718096] hover:text-red-600 hover:bg-red-50 rounded-lg transition shrink-0"
+                            title="Remove course"
+                          ><Trash2 size={14} /></button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+                <section className="flex flex-col gap-2 border-t border-[rgba(0,0,0,0.08)] pt-4">
+                  <h4 className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Add a course</h4>
+                  {availableCourses.length === 0 ? (
+                    <p className="text-xs text-gray-400 py-3">Every available course is already assigned.</p>
+                  ) : (
+                    <div className="flex items-end gap-2">
+                      <div className="flex-1 min-w-0">
+                        <SearchableSelect
+                          options={availableCourses}
+                          value={selectedCourseId}
+                          onSelect={setSelectedCourseId}
+                          allLabel="Select a course"
+                          placeholder="Search courses…"
+                        />
+                      </div>
+                      <Btn
+                        variant="primary"
+                        icon={<Plus size={14} />}
+                        onClick={handleAddCourse}
+                        disabled={courseBusy || !selectedCourseId}
+                      >{courseBusy ? "Adding…" : "Add"}</Btn>
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+            <div className="flex justify-end border-t border-[rgba(0,0,0,0.08)] pt-3">
+              <Btn variant="ghost" onClick={() => setCourseTarget(null)}>Done</Btn>
+            </div>
+          </div>
+        </Modal>
+      )}
+      <ConfirmDialog
+        open={!!deleteCourseTarget}
+        title="Remove registered course"
+        message={`Remove "${deleteCourseTarget?.courseName || "this course"}" from ${displayName(courseTarget || {})}? The user will lose access to its materials and tests.`}
+        confirmLabel={courseBusy ? "Removing…" : "Remove course"}
+        onConfirm={handleDeleteCourse}
+        onCancel={() => setDeleteCourseTarget(null)}
+        loading={courseBusy}
+      />
     </div>
   );
 }

@@ -1171,17 +1171,30 @@ IF NOT EXISTS (
                     var UpdateQuery = db.ApplicantInvoiceTBs.Where(x => x.InvoiceId == value.InvoiceId).FirstOrDefault();
                     if (UpdateQuery != null)
                     {
+                        if (UpdateQuery.Amount > 0 && (UpdateQuery.Balance ?? 0) <= 0 && (UpdateQuery.PaidAmount ?? 0) >= UpdateQuery.Amount)
+                        {
+                            return BadRequest(new { succeeded = false, message = "Paid invoices cannot be edited." });
+                        }
+
+                        var submittedLines = value.ServiceList ?? new List<CertificateInvoiceMD>();
+                        var existingLines = db.CertificateInvoiceTbs
+                            .Where(x => x.InvoiceId == UpdateQuery.InvoiceId)
+                            .ToList();
+
                         var originalLedgerEntry = db.ApplicantTransactionTBs
                             .Where(x => x.Reference == UpdateQuery.InvoiceNo)
                             .FirstOrDefault();
                         var externallyApplied = originalLedgerEntry == null
                             ? 0
                             : Math.Max(0, (UpdateQuery.PaidAmount ?? 0) - originalLedgerEntry.Credit);
+                        double paidAmount = Math.Min(Math.Max(0, value.PaidAmount ?? UpdateQuery.PaidAmount ?? 0), Math.Max(0, value.Amount));
+                        double balance = Math.Max(0, value.Amount - paidAmount);
+                        double ledgerCredit = Math.Max(0, paidAmount - externallyApplied);
 
                         UpdateQuery.Amount = value.Amount;
                         UpdateQuery.Service = value.Service;
-                        UpdateQuery.PaidAmount = value.PaidAmount;
-                        UpdateQuery.Balance = value.Balance;
+                        UpdateQuery.PaidAmount = paidAmount;
+                        UpdateQuery.Balance = balance;
                         UpdateQuery.Remarks = value.Remarks;
                         UpdateQuery.Currency = value.Currency;
                         UpdateQuery.DiscountType = value.DiscountType;
@@ -1193,35 +1206,62 @@ IF NOT EXISTS (
                         UpdateQuery.InvoiceType = value.InvoiceType;
                         db.SaveChanges();
 
-                        var Query = originalLedgerEntry;
-                        if (Query != null)
+                        if (originalLedgerEntry != null)
                         {
-                            Query.Debit = value.Amount;
-                            Query.Credit = Math.Max(0, (value.PaidAmount ?? 0) - externallyApplied);
-                            Query.Remarks = value.Currency;
-                            db.SaveChanges();
+                            originalLedgerEntry.Debit = value.Amount;
+                            originalLedgerEntry.Credit = ledgerCredit;
+                            originalLedgerEntry.Remarks = value.Currency;
+                        }
+                        else
+                        {
+                            db.ApplicantTransactionTBs.Add(new ApplicantTransactionTB
+                            {
+                                Debit = value.Amount,
+                                Credit = ledgerCredit,
+                                Reference = UpdateQuery.InvoiceNo,
+                                Remarks = value.Currency,
+                                ApplicantId = UpdateQuery.ApplicantId,
+                                DateTime = TimeZoneInfo.ConvertTime(DateTime.Now, Pakistan_Standard_Time)
+                            });
+                        }
+                        db.SaveChanges();
+
+                        var submittedIds = submittedLines
+                            .Where(q => q.CertificateInoviceId > 0)
+                            .Select(q => q.CertificateInoviceId)
+                            .ToHashSet();
+
+                        foreach (var removed in existingLines.Where(x => !submittedIds.Contains(x.CertificateInoviceId)).ToList())
+                        {
+                            db.CertificateInvoiceTbs.Remove(removed);
                         }
 
-                        var GetAllInvoiceDetails = db.CertificateInvoiceTbs.Where(x => x.InvoiceId == value.InvoiceId).ToList();
-                        foreach (var d in GetAllInvoiceDetails)
+                        foreach (var q in submittedLines)
                         {
-                            var Delete = db.CertificateInvoiceTbs.Where(x => x.CertificateInoviceId == d.CertificateInoviceId).FirstOrDefault();
-                            db.CertificateInvoiceTbs.Remove(Delete);
-                            db.SaveChanges();
+                            if (string.IsNullOrWhiteSpace(q.Service)) continue;
+                            var existing = q.CertificateInoviceId > 0
+                                ? existingLines.FirstOrDefault(x => x.CertificateInoviceId == q.CertificateInoviceId)
+                                : null;
+                            if (existing != null)
+                            {
+                                existing.Service = q.Service;
+                                existing.Amount = q.Amount;
+                            }
+                            else
+                            {
+                                db.CertificateInvoiceTbs.Add(new CertificateInvoiceTb
+                                {
+                                    Amount = q.Amount,
+                                    Service = q.Service,
+                                    InvoiceId = UpdateQuery.InvoiceId,
+                                    PurchaseAmount = q.PurchaseAmount,
+                                    IsCompleted = q.IsCompleted
+                                });
+                            }
                         }
+                        db.SaveChanges();
 
-                        foreach (var q in value.ServiceList)
-                        {
-                            CertificateInvoiceTb certificateInvoiceTb = new CertificateInvoiceTb();
-                            certificateInvoiceTb.Amount = q.Amount;
-                            certificateInvoiceTb.Service = q.Service;
-                            certificateInvoiceTb.InvoiceId = UpdateQuery.InvoiceId;
-                            certificateInvoiceTb.PurchaseAmount = q.PurchaseAmount;
-                            certificateInvoiceTb.IsCompleted = q.IsCompleted;
-                            db.CertificateInvoiceTbs.Add(certificateInvoiceTb);
-                            db.SaveChanges();
-                        }
-                        return Ok(new { succeeded = true, message = "Update Successfully", invoiceId = value.InvoiceId, invoiceNo = UpdateQuery.InvoiceNo });
+                        return Ok(new { succeeded = true, message = "Update Successfully", invoiceId = value.InvoiceId, invoiceNo = UpdateQuery.InvoiceNo, balance = balance });
                     }
                     else
                     {
@@ -1340,6 +1380,11 @@ IF NOT EXISTS (
                     if (DeleteQuery == null)
                     {
                         return NotFound(new { succeeded = false, message = "Invoice not found." });
+                    }
+
+                    if (DeleteQuery.Amount > 0 && (DeleteQuery.Balance ?? 0) <= 0 && (DeleteQuery.PaidAmount ?? 0) >= DeleteQuery.Amount)
+                    {
+                        return BadRequest(new { succeeded = false, message = "Paid invoices cannot be deleted." });
                     }
 
                     db.ApplicantInvoiceTBs.Remove(DeleteQuery);

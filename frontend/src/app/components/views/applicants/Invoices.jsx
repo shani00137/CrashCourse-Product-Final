@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { Plus, Pencil, Trash2, X, AlertCircle, FileText, ArrowRight, Printer, Loader2, Check } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Plus, Pencil, Trash2, X, AlertCircle, FileText, ArrowRight, Printer, Loader2, Check, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Btn, BouncingDots, Card, Input, Modal, SearchableSelect, Select, StatusBadge } from "../../shared/ui";
 import { ServiceMultiSelect } from "../../shared/LookupSelect";
@@ -175,6 +175,7 @@ export function InvoiceScreen({ applicant }) {
     } : null
   );
   const [rows, setRows] = useState([]);
+  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -455,7 +456,19 @@ export function InvoiceScreen({ applicant }) {
 
   useEffect(() => load(), [load]);
 
-  const totals = rows.reduce(
+  const searchTerm = search.trim().toLowerCase();
+  const filteredRows = useMemo(() => {
+    if (!searchTerm) return rows;
+    return rows.filter((inv) => [
+      inv.invoiceNo,
+      inv.firstName,
+      inv.lastName,
+      `${inv.firstName ?? ""} ${inv.lastName ?? ""}`.trim(),
+      inv.mobile
+    ].some((value) => String(value ?? "").toLowerCase().includes(searchTerm)));
+  }, [rows, searchTerm]);
+
+  const totals = filteredRows.reduce(
     (acc, inv) => ({
       invoiced: acc.invoiced + toNumber(inv.amount),
       paid: acc.paid + toNumber(inv.paidAmount),
@@ -473,6 +486,7 @@ export function InvoiceScreen({ applicant }) {
   };
 
   const openEdit = (inv) => {
+    if (invoiceStatus(inv) === "Paid") return;
     setEditing(inv);
     setForm({
       invoiceType: inv.invoiceType ?? "",
@@ -485,7 +499,13 @@ export function InvoiceScreen({ applicant }) {
       discountValue: inv.discountValue != null && Number(inv.discountValue) > 0 ? String(inv.discountValue) : "",
       taxType: inv.taxType === "Percentage" || inv.taxType === "Amount" ? inv.taxType : "",
       taxValue: inv.taxValue != null && Number(inv.taxValue) > 0 ? String(inv.taxValue) : "0",
-      serviceList: (inv.serviceList ?? []).map((l) => ({ service: l.service ?? "", amount: l.amount ?? "" }))
+      serviceList: (inv.serviceList ?? []).map((l) => ({
+        certificateInoviceId: l.certificateInoviceId ?? 0,
+        service: l.service ?? "",
+        amount: l.amount ?? "",
+        purchaseAmount: l.purchaseAmount,
+        isCompleted: !!l.isCompleted
+      }))
     });
     setFormErrors({});
     setModalApplicant({
@@ -617,10 +637,16 @@ export function InvoiceScreen({ applicant }) {
     }
 
     const amount = toNumber(form.amount);
-    const paidAmount = toNumber(form.paidAmount || 0);
+    const paidAmount = editing ? toNumber(editing.paidAmount) : toNumber(form.paidAmount || 0);
     const serviceList = form.serviceList
       .filter((item) => item.service.trim() && item.amount !== "")
-      .map((item) => ({ service: item.service.trim(), amount: toNumber(item.amount) }));
+      .map((item) => ({
+        certificateInoviceId: item.certificateInoviceId ?? 0,
+        service: item.service.trim(),
+        amount: toNumber(item.amount),
+        purchaseAmount: item.purchaseAmount,
+        isCompleted: !!item.isCompleted
+      }));
 
     setSaving(true);
     try {
@@ -1146,7 +1172,28 @@ export function InvoiceScreen({ applicant }) {
             {selectedApplicant ? selectedApplicant.label : "All invoices"}
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#A0AEC0]" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, invoice no, mobile…"
+              aria-label="Search invoices by applicant name, invoice number or mobile"
+              className={`h-10 w-72 pl-9 rounded-lg border border-[rgba(0,0,0,0.12)] bg-white text-sm text-[#1A202C] placeholder-[#A0AEC0] focus:outline-none focus:border-[#C41E3A] focus:ring-1 focus:ring-[#C41E3A] transition ${search ? "pr-8" : "pr-3"}`}
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                title="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#A0AEC0] hover:text-[#1A202C] transition"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
           <SearchableSelect
             options={applicants.map(toApplicantOption)}
             value={selectedApplicant?.applicantId ?? null}
@@ -1170,15 +1217,19 @@ export function InvoiceScreen({ applicant }) {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[rgba(0,0,0,0.06)] bg-[#F7FAFC]">
-                {["Invoice No", "Applicant", "Date", "Type", "Service", "Amount", "Tax", "Paid", "Balance", "Currency", "Status", "Actions"].map((h) => (
-                  <th key={h} className={`px-4 py-3 text-[11px] font-semibold text-[#718096] uppercase tracking-wide ${["Amount", "Tax", "Paid", "Balance"].includes(h) ? "text-right" : "text-left"}`}>{h}</th>
+                {["Invoice No / Date / Type", "Applicant", "Service", "Amount / Tax", "Paid", "Balance", "Currency", "Status", "Actions"].map((h) => (
+                  <th key={h} className={`px-4 py-3 text-[11px] font-semibold text-[#718096] uppercase tracking-wide ${["Amount / Tax", "Paid", "Balance"].includes(h) ? "text-right" : "text-left"}`}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {rows.map((inv) => (
+              {filteredRows.map((inv) => (
                 <tr key={inv.invoiceId} className="border-b border-[rgba(0,0,0,0.04)] hover:bg-[#F7FAFC] transition-colors">
-                  <td className="px-4 py-3 font-mono text-xs text-[#718096]">{inv.invoiceNo}</td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    <div className="font-mono text-xs text-[#718096]">{inv.invoiceNo}</div>
+                    <div className="mt-0.5 text-[11px] text-[#718096]">{formatDate(inv.dateTime)}</div>
+                    <div className="mt-0.5 text-[11px] text-[#1A202C]">{inv.invoiceType || "—"}</div>
+                  </td>
                   <td className="px-4 py-3 text-[#1A202C] font-medium">
                     {inv.firstName || inv.lastName ? (
                       <div className="flex flex-col gap-0.5">
@@ -1193,25 +1244,23 @@ export function InvoiceScreen({ applicant }) {
                       </div>
                     ) : "—"}
                   </td>
-                  <td className="px-4 py-3 text-[#718096] whitespace-nowrap">{formatDate(inv.dateTime)}</td>
-                  <td className="px-4 py-3 text-[#1A202C] whitespace-nowrap">{inv.invoiceType || "—"}</td>
                   <td className="px-4 py-3 text-[#1A202C] max-w-64 truncate" title={inv.service}>
                     {inv.service || "—"}
                     {(inv.serviceList?.length ?? 0) > 0 && (
                       <span className="ml-2 text-[10px] text-gray-400 font-medium">+{(inv.serviceList?.length ?? 0)} items</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-right font-mono text-sm font-semibold text-[#1A202C]">
-                    {fmtMoney(inv.amount)}
+                  <td className="px-4 py-3 text-right font-mono text-sm font-semibold text-[#1A202C] whitespace-nowrap">
+                    <div>{fmtMoney(inv.amount)}</div>
                     {Number(inv.discountAmount) > 0 && (
                       <div className="text-[10px] font-medium text-emerald-600">−{fmtMoney(inv.discountAmount)} discount</div>
                     )}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono text-xs text-[#1A202C]">
-                    {fmtMoney(inv.taxAmount)}
-                    {inv.taxType === "Percentage" && Number(inv.taxValue) > 0 && (
-                      <div className="text-[10px] text-[#718096]">{toNumber(inv.taxValue)}%</div>
-                    )}
+                    <div className="mt-0.5 text-xs font-normal text-[#718096]">
+                      Tax {fmtMoney(inv.taxAmount)}
+                      {inv.taxType === "Percentage" && Number(inv.taxValue) > 0 && (
+                        <span className="ml-1">({toNumber(inv.taxValue)}%)</span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-right font-mono text-xs text-emerald-600">{fmtMoney(inv.paidAmount)}</td>
                   <td className="px-4 py-3 text-right font-mono text-xs text-red-600">{fmtMoney(inv.balance)}</td>
@@ -1227,16 +1276,18 @@ export function InvoiceScreen({ applicant }) {
                         <Printer size={14} />
                       </button>
                       <button
-                        title="Edit invoice"
+                        title={invoiceStatus(inv) === "Paid" ? "Paid invoices cannot be edited" : "Edit invoice"}
+                        disabled={invoiceStatus(inv) === "Paid"}
                         onClick={() => openEdit(inv)}
-                        className="p-1.5 text-[#718096] hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                        className={`p-1.5 rounded-lg transition ${invoiceStatus(inv) === "Paid" ? "text-gray-300 cursor-not-allowed" : "text-[#718096] hover:text-blue-600 hover:bg-blue-50"}`}
                       >
                         <Pencil size={14} />
                       </button>
                       <button
-                        title="Delete invoice"
+                        title={invoiceStatus(inv) === "Paid" ? "Paid invoices cannot be deleted" : "Delete invoice"}
+                        disabled={invoiceStatus(inv) === "Paid"}
                         onClick={() => setToDelete(inv)}
-                        className="p-1.5 text-[#718096] hover:text-red-600 hover:bg-red-50 rounded-lg transition"
+                        className={`p-1.5 rounded-lg transition ${invoiceStatus(inv) === "Paid" ? "text-gray-300 cursor-not-allowed" : "text-[#718096] hover:text-red-600 hover:bg-red-50"}`}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -1255,18 +1306,22 @@ export function InvoiceScreen({ applicant }) {
               <button onClick={load} className="mt-3 text-sm font-medium text-[#C41E3A] hover:underline">Retry</button>
             </div>
           )}
-          {!loading && !error && rows.length === 0 && (
+          {!loading && !error && filteredRows.length === 0 && (
             <div className="py-16 text-center">
               <FileText size={36} className="mx-auto text-gray-300 mb-3" />
-              <p className="text-[#718096] font-medium">{selectedApplicant ? "No invoices for this applicant" : "No invoices found"}</p>
-              <p className="text-xs text-gray-400 mt-1">{selectedApplicant ? 'Use "Create Invoice" to add the first one' : 'Use "Create Invoice" to add the first invoice'}</p>
+              <p className="text-[#718096] font-medium">
+                {searchTerm ? "No invoices match your search" : selectedApplicant ? "No invoices for this applicant" : "No invoices found"}
+              </p>
+              <p className="text-xs text-gray-400 mt-1">
+                {searchTerm ? "Try a different name, invoice number or mobile." : selectedApplicant ? 'Use "Create Invoice" to add the first one' : 'Use "Create Invoice" to add the first invoice'}
+              </p>
             </div>
           )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-[rgba(0,0,0,0.06)]">
           <span className="text-xs text-[#718096]">
-            {rows.length} invoice{rows.length === 1 ? "" : "s"}
+            {filteredRows.length} invoice{filteredRows.length === 1 ? "" : "s"}{searchTerm ? ` of ${rows.length}` : ""}
           </span>
           <div className="flex flex-wrap gap-6 text-xs">
             <span className="text-[#718096]">Total Invoiced: <strong className="text-[#1A202C]">{fmtMoney(totals.invoiced)}</strong></span>
@@ -1300,6 +1355,17 @@ export function InvoiceScreen({ applicant }) {
                 )}
               </div>
             </div>
+
+            {editing && toNumber(editing.paidAmount) > 0 && (
+              <div className="mb-4 flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-[#1A202C]">
+                <AlertCircle size={14} className="mt-0.5 shrink-0 text-blue-600" />
+                <span>
+                  {fmtMoney(editing.paidAmount)} {editing.currency} is already paid on this invoice ({invoiceStatus(editing)}).
+                  You can still add another service: the total and balance due increase, while recorded payments stay untouched
+                  and the applicant ledger debit is adjusted to the new total.
+                </span>
+              </div>
+            )}
 
             {/* Bill to */}
             <div className="flex flex-col gap-1">
@@ -1373,7 +1439,9 @@ export function InvoiceScreen({ applicant }) {
             <div className="mt-4 flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <label className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Itemized Services</label>
-                <button onClick={addLine} className="text-xs font-medium text-[#C41E3A] hover:underline">+ Add line item</button>
+                <button onClick={addLine} className="text-xs font-medium text-[#C41E3A] hover:underline">
+                  {editing ? "+ Add another service" : "+ Add line item"}
+                </button>
               </div>
               {form.serviceList.length === 0 && (
                 <p className="text-xs text-gray-400">No line items yet.</p>
@@ -1520,10 +1588,14 @@ export function InvoiceScreen({ applicant }) {
                   step="0.01"
                   value={form.paidAmount}
                   onChange={setField("paidAmount")}
+                  readOnly={!!editing}
                   placeholder="0.00"
-                  className={`h-10 px-3 rounded-lg border bg-white text-sm text-[#1A202C] placeholder-[#A0AEC0] focus:outline-none focus:border-[#C41E3A] focus:ring-1 focus:ring-[#C41E3A] transition ${formErrors.paidAmount ? "border-red-400" : "border-[rgba(0,0,0,0.12)]"}`}
+                  className={`h-10 px-3 rounded-lg border text-sm text-[#1A202C] placeholder-[#A0AEC0] focus:outline-none focus:border-[#C41E3A] focus:ring-1 focus:ring-[#C41E3A] transition ${editing ? "bg-gray-50 cursor-not-allowed" : "bg-white"} ${formErrors.paidAmount ? "border-red-400" : "border-[rgba(0,0,0,0.12)]"}`}
                 />
                 {formErrors.paidAmount && <p className="text-xs text-red-600">{formErrors.paidAmount}</p>}
+                {editing && !formErrors.paidAmount && (
+                  <p className="text-[11px] text-[#718096]">Paid amount is preserved from existing payments.</p>
+                )}
               </div>
               <Select label="Currency" options={CURRENCIES} value={form.currency} onChange={(v) => setForm((f) => ({ ...f, currency: v }))} />
             </div>

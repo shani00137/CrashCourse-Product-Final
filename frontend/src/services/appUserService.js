@@ -53,6 +53,20 @@ async function changeAIAllowed(payload) {
 async function getUserKpi(appUserId) {
   return apiFetch(`/api/UserKpi/api/UserKpi/GetUserKpi/${appUserId}`);
 }
+async function getAppUserCourses(appUserId) {
+  return apiFetch(`/api/AppUser/api/AppUser/GetUserCourses/${appUserId}`);
+}
+async function addAppUserCourse(appUserId, courseId) {
+  return apiFetch(
+    `/api/AppUser/api/AppUser/AddUserCourse?appUserId=${encodeURIComponent(appUserId)}&courseId=${encodeURIComponent(courseId)}`,
+    { method: "POST" }
+  );
+}
+async function deleteAppUserCourse(appUserId, courseId) {
+  return apiFetch(`/api/AppUser/api/AppUser/DeleteUserCourse/${appUserId}/${courseId}`, {
+    method: "DELETE"
+  });
+}
 
 export {
   getAppUsers,
@@ -66,5 +80,8 @@ export {
   unblockAppUser,
   getAllUserScreenShots,
   changeAIAllowed,
-  getUserKpi
+  getUserKpi,
+  getAppUserCourses,
+  addAppUserCourse,
+  deleteAppUserCourse
 };

@@ -128,6 +128,26 @@ namespace MdLabScience.Controllers
         }
 
         [HttpGet]
+        [AllowAnonymous]
+        [Route("GetPublicServices")]
+        public IActionResult GetPublicServices()
+        {
+            using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
+            {
+                var query = db.ServiceTbs
+                    .Select(s => new ServiceModel
+                    {
+                        ServiceId = s.ServiceId,
+                        ServiceName = s.ServiceName,
+                        SalePrice = s.SalePrice
+                    })
+                    .OrderBy(x => x.ServiceName)
+                    .ToList();
+                return Ok(query);
+            }
+        }
+
+        [HttpGet]
         [Route("GetService/{id}")]
         public IActionResult GetService(int id)
         {

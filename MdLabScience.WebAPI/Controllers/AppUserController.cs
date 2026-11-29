@@ -1073,5 +1073,142 @@ namespace MdLabScience.Controllers
                 return Ok(new PagedResponse<object>(pagedData, filter.PageNumber, filter.PageSize, totalRecords));
             }
         }
+
+        // Courses enrolled for a mobile user's applicant. The admin panel uses
+        // this instead of the anonymous mobile endpoint so the list stays small
+        // (no course material payloads) and admin-only.
+        [HttpGet]
+        [Route("api/AppUser/GetUserCourses/{appUserId}")]
+        public IActionResult GetUserCourses(int appUserId)
+        {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { succeeded = false, message = "Only administrators can view user courses." });
+            }
+            try
+            {
+                using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
+                {
+                    int applicantId = db.AppUserTbs
+                        .Where(x => x.AppUserId == appUserId)
+                        .Select(x => x.ApplicantId)
+                        .FirstOrDefault();
+                    if (applicantId <= 0)
+                    {
+                        return Ok(new { succeeded = false, message = "User not found.", courses = new object[0] });
+                    }
+
+                    var courses = (from ac in db.ApplicantCourseSelectionTbs
+                                   join c in db.CourseTbs on ac.CourseId equals c.CourseId
+                                   where ac.ApplicantId == applicantId
+                                   orderby ac.CourseSelectionId descending
+                                   select new
+                                   {
+                                       courseSelectionId = ac.CourseSelectionId,
+                                       courseId = ac.CourseId,
+                                       courseCode = c.CourseCode,
+                                       courseName = c.CourseName,
+                                       courseUrl = c.CourseUrl,
+                                       questions = db.QuestionsTBs.Count(x => x.CourseId == ac.CourseId),
+                                       materialCount = db.CourseMaterialTbs.Count(x => x.CourseId == ac.CourseId),
+                                       addedOn = ac.Date
+                                   }).ToList();
+
+                    return Ok(new { succeeded = true, courses });
+                }
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { succeeded = false, message = ex.Message });
+            }
+        }
+
+        [HttpPost]
+        [Route("api/AppUser/AddUserCourse")]
+        public IActionResult AddUserCourse([FromQuery] int appUserId, [FromQuery] int courseId)
+        {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { succeeded = false, message = "Courses can only be assigned by an administrator." });
+            }
+            try
+            {
+                using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
+                {
+                    var appUser = db.AppUserTbs.Where(x => x.AppUserId == appUserId).FirstOrDefault();
+                    if (appUser == null || appUser.ApplicantId <= 0)
+                    {
+                        return Ok(new { succeeded = false, message = "User not found." });
+                    }
+                    var course = db.CourseTbs.Where(x => x.CourseId == courseId).FirstOrDefault();
+                    if (course == null)
+                    {
+                        return Ok(new { succeeded = false, message = "Course not found." });
+                    }
+                    if (db.ApplicantCourseSelectionTbs.Any(x => x.ApplicantId == appUser.ApplicantId && x.CourseId == courseId))
+                    {
+                        return Ok(new { succeeded = false, message = "This course is already assigned to the user." });
+                    }
+
+                    int courseCode = 0;
+                    if (!string.IsNullOrWhiteSpace(course.CourseCode))
+                    {
+                        int.TryParse(course.CourseCode, out courseCode);
+                    }
+
+                    db.ApplicantCourseSelectionTbs.Add(new ApplicantCourseSelectionTb
+                    {
+                        ApplicantId = appUser.ApplicantId,
+                        CourseId = courseId,
+                        CourseCode = courseCode,
+                        Date = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Pakistan_Standard_Time)
+                    });
+                    db.SaveChanges();
+
+                    return Ok(new { succeeded = true, message = "Course assigned successfully." });
+                }
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { succeeded = false, message = ex.Message });
+            }
+        }
+
+        [HttpDelete]
+        [Route("api/AppUser/DeleteUserCourse/{appUserId}/{courseId}")]
+        public IActionResult DeleteUserCourse(int appUserId, int courseId)
+        {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { succeeded = false, message = "Courses can only be removed by an administrator." });
+            }
+            try
+            {
+                using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
+                {
+                    var appUser = db.AppUserTbs.Where(x => x.AppUserId == appUserId).FirstOrDefault();
+                    if (appUser == null || appUser.ApplicantId <= 0)
+                    {
+                        return Ok(new { succeeded = false, message = "User not found." });
+                    }
+                    var selection = db.ApplicantCourseSelectionTbs
+                        .Where(x => x.ApplicantId == appUser.ApplicantId && x.CourseId == courseId)
+                        .FirstOrDefault();
+                    if (selection == null)
+                    {
+                        return Ok(new { succeeded = false, message = "This course is not assigned to the user." });
+                    }
+
+                    db.ApplicantCourseSelectionTbs.Remove(selection);
+                    db.SaveChanges();
+
+                    return Ok(new { succeeded = true, message = "Course removed successfully." });
+                }
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { succeeded = false, message = ex.Message });
+            }
+        }
     }
 }

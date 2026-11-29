@@ -92,6 +92,23 @@ async function getPublicCourses() {
     .filter(course => course.courseId > 0 && course.isActive && course.isForMobile);
 }
 
+function normalizeService(service) {
+  const s = service && typeof service === "object" ? service : {};
+  return {
+    serviceId: Number(s.serviceId) || 0,
+    serviceName: typeof s.serviceName === "string" ? s.serviceName : "",
+    salePrice: Number(s.salePrice) || 0
+  };
+}
+
+async function getPublicServices() {
+  const data = await clientFetch("/api/Lookup/GetPublicServices");
+  if (!Array.isArray(data)) return [];
+  return data
+    .map(normalizeService)
+    .filter(service => service.serviceId > 0 && service.serviceName);
+}
+
 function isTrialByDates(registrationDate, expiryDate) {
   if (!registrationDate || !expiryDate) return false;
   const start = new Date(registrationDate).getTime();
@@ -413,6 +430,7 @@ export {
   getClientUserDetail,
   getCountries,
   getPublicCourses,
+  getPublicServices,
   getStripe,
   getStripePlan,
   isTrialByDates,

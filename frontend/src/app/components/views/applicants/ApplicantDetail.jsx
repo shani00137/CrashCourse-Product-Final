@@ -3,7 +3,7 @@ import {
   ArrowRight, Upload, Eye, CheckCircle, Clock, Phone, Mail, MapPin, Hash, Calendar, FileText, AlertCircle,
 } from "lucide-react";
 import { Avatar, Btn, BouncingDots, Card, StatusBadge } from "../../shared/ui";
-import { getApplicantInvoice } from "../../../../services/applicantInvoiceService";
+import { getApplicantInvoice, getApplicantTransactions } from "../../../../services/applicantInvoiceService";
 
 export function ApplicantDetailScreen({ applicant, onBack, onEdit, onToggleActive, onManageInvoices }) {
   const [activeTab, setActiveTab] = useState("documents");
@@ -11,6 +11,9 @@ export function ApplicantDetailScreen({ applicant, onBack, onEdit, onToggleActiv
   const [invoices, setInvoices] = useState([]);
   const [invoicesLoading, setInvoicesLoading] = useState(false);
   const [invoicesError, setInvoicesError] = useState(null);
+  const [txns, setTxns] = useState([]);
+  const [txnsLoading, setTxnsLoading] = useState(false);
+  const [txnsError, setTxnsError] = useState(null);
   const docs = [
     { name: "Degree Certificate", status: "Uploaded" },
     { name: "Matric Certificate", status: "Uploaded" },
@@ -50,6 +53,29 @@ export function ApplicantDetailScreen({ applicant, onBack, onEdit, onToggleActiv
     };
   }, [applicant?.applicantId]);
 
+  useEffect(() => {
+    if (!applicant?.applicantId) return;
+    let cancelled = false;
+    setTxnsLoading(true);
+    setTxnsError(null);
+    getApplicantTransactions(applicant.applicantId)
+      .then((data) => {
+        if (cancelled) return;
+        setTxns(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setTxnsError(err instanceof Error ? err.message : "Failed to load ledger.");
+        setTxns([]);
+      })
+      .finally(() => {
+        if (!cancelled) setTxnsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [applicant?.applicantId]);
+
   const invoiceStatus = (inv) => {
     const amount = Number(inv.amount) || 0;
     const paid = Number(inv.paidAmount) || 0;
@@ -58,6 +84,20 @@ export function ApplicantDetailScreen({ applicant, onBack, onEdit, onToggleActiv
     return "Partial";
   };
   const money = (v) => (Number(v) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  let runningBalance = 0;
+  const txnRows = [...txns]
+    .sort((a, b) => {
+      const da = new Date(a.dateTime).getTime();
+      const db = new Date(b.dateTime).getTime();
+      if (Number.isNaN(da) || Number.isNaN(db)) return 0;
+      return da - db;
+    })
+    .map((t) => {
+      runningBalance += (Number(t.debit) || 0) - (Number(t.credit) || 0);
+      return { ...t, runningBalance };
+    })
+    .reverse();
 
   const handleToggle = async () => {
     if (!applicant || toggling) return;
@@ -162,28 +202,41 @@ export function ApplicantDetailScreen({ applicant, onBack, onEdit, onToggleActiv
                 </div>
               )}
               {activeTab === "ledger" && (
-                <table className="w-full text-sm">
-                  <thead><tr className="border-b border-[rgba(0,0,0,0.06)]">
-                    {["Date", "Description", "Debit (AED)", "Credit (AED)", "Balance"].map(h => (
-                      <th key={h} className="text-left pb-2 text-[11px] font-semibold text-[#718096] uppercase tracking-wide">{h}</th>
-                    ))}
-                  </tr></thead>
-                  <tbody>
-                    {[
-                      { date: "01 Oct", desc: "Registration Fee", debit: "1,500", credit: "—", bal: "1,500" },
-                      { date: "05 Oct", desc: "Payment Received", debit: "—", credit: "1,500", bal: "0" },
-                      { date: "10 Oct", desc: "Exam Fee MDS-101", debit: "800", credit: "—", bal: "800" },
-                    ].map(r => (
-                      <tr key={r.date} className="border-b border-[rgba(0,0,0,0.04)] hover:bg-[#F7FAFC]">
-                        <td className="py-2.5 text-[#718096]">{r.date}</td>
-                        <td className="py-2.5 text-[#1A202C]">{r.desc}</td>
-                        <td className="py-2.5 text-red-600 font-mono text-xs text-right">{r.debit}</td>
-                        <td className="py-2.5 text-emerald-600 font-mono text-xs text-right">{r.credit}</td>
-                        <td className="py-2.5 font-mono text-xs text-right text-[#1A202C] font-medium">{r.bal}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div>
+                  {txnsLoading && <BouncingDots label="Loading ledger…" />}
+                  {!txnsLoading && txnsError && (
+                    <div className="py-8 text-center">
+                      <AlertCircle size={26} className="mx-auto text-red-400 mb-2" />
+                      <p className="text-sm text-red-600 font-medium">{txnsError}</p>
+                    </div>
+                  )}
+                  {!txnsLoading && !txnsError && txnRows.length === 0 && (
+                    <p className="py-10 text-center text-sm text-[#718096]">No ledger transactions found.</p>
+                  )}
+                  {!txnsLoading && !txnsError && txnRows.length > 0 && (
+                    <table className="w-full text-sm">
+                      <thead><tr className="border-b border-[rgba(0,0,0,0.06)]">
+                        {["Date", "Description", "Debit", "Credit", "Balance"].map(h => (
+                          <th key={h} className={`pb-2 text-[11px] font-semibold text-[#718096] uppercase tracking-wide ${["Debit", "Credit", "Balance"].includes(h) ? "text-right" : "text-left"}`}>{h}</th>
+                        ))}
+                      </tr></thead>
+                      <tbody>
+                        {txnRows.map((t, i) => (
+                          <tr key={`${t.reference ?? "txn"}-${i}`} className="border-b border-[rgba(0,0,0,0.04)] hover:bg-[#F7FAFC]">
+                            <td className="py-2.5 text-[#718096] whitespace-nowrap">{fmt(t.dateTime)}</td>
+                            <td className="py-2.5 text-[#1A202C]">
+                              <div>{t.remarks || "Applicant transaction"}</div>
+                              <div className="text-[11px] font-mono text-[#718096]">{t.reference || "—"}</div>
+                            </td>
+                            <td className="py-2.5 text-red-600 font-mono text-xs text-right">{Number(t.debit) > 0 ? money(t.debit) : "—"}</td>
+                            <td className="py-2.5 text-emerald-600 font-mono text-xs text-right">{Number(t.credit) > 0 ? money(t.credit) : "—"}</td>
+                            <td className="py-2.5 font-mono text-xs text-right text-[#1A202C] font-medium">{money(t.runningBalance)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
               )}
               {activeTab === "invoices" && (
                 <div className="flex flex-col gap-2">
