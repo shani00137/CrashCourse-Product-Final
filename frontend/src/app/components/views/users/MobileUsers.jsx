@@ -45,6 +45,13 @@ const parseDate = (s) => {
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   return Number.isNaN(d.getTime()) ? null : d;
 };
+/** Server rule: a plan window longer than 6 days is Pro, otherwise Trial. */
+const planOf = (detail) => {
+  const from = parseDate(String(detail?.registrationDate ?? "").slice(0, 10));
+  const to = parseDate(String(detail?.expiryDate ?? "").slice(0, 10));
+  if (!from || !to) return null;
+  return (to.getTime() - from.getTime()) / 86400000 > 6 ? "pro" : "trial";
+};
 
 /** Single figure inside the User KPI modal. */
 function KpiTile({ icon, label, value, sub, color = "#C41E3A" }) {
@@ -63,6 +70,19 @@ function KpiTile({ icon, label, value, sub, color = "#C41E3A" }) {
   );
 }
 
+function PlanBadge({ plan, pending = false }) {
+  if (pending) {
+    return <span className="inline-flex h-4 w-12 animate-pulse rounded-full bg-gray-100" />;
+  }
+  if (!plan) return <span className="text-xs text-[#A0AEC0]">—</span>;
+  const pro = plan === "pro";
+  return (
+    <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${pro ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+      {pro ? <Zap size={11} /> : <Timer size={11} />} {pro ? "Pro" : "Trial"}
+    </span>
+  );
+}
+
 /** Label/value pair used in the user side pane. */
 function InfoItem({ label, value, mono = false }) {
   return (
@@ -75,23 +95,21 @@ function InfoItem({ label, value, mono = false }) {
   );
 }
 
-/** One action row inside the user side pane. */
+/** One action tile inside the user side pane. */
 function PaneAction({ icon, iconColor = "#C41E3A", label, hint, onClick, disabled = false }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="w-full flex items-center gap-3 rounded-xl border border-[rgba(0,0,0,0.07)] bg-white px-3 py-2.5 text-left hover:bg-[#F7FAFC] hover:border-[rgba(0,0,0,0.12)] transition disabled:opacity-40 disabled:cursor-not-allowed"
+      title={hint}
+      className="flex flex-col items-center justify-center gap-2 rounded-xl border border-[rgba(0,0,0,0.07)] bg-white px-2 py-3.5 text-center hover:bg-[#F7FAFC] hover:border-[rgba(0,0,0,0.12)] hover:shadow-sm transition disabled:opacity-40 disabled:cursor-not-allowed"
     >
       <span
-        className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0"
+        className="h-9 w-9 rounded-lg flex items-center justify-center shrink-0"
         style={{ backgroundColor: `${iconColor}1F`, color: iconColor }}
       >{icon}</span>
-      <span className="flex flex-col min-w-0">
-        <span className="text-sm font-medium text-[#1A202C]">{label}</span>
-        {hint && <span className="text-[11px] text-[#A0AEC0] truncate">{hint}</span>}
-      </span>
+      <span className="text-xs font-medium text-[#1A202C] leading-tight">{label}</span>
     </button>
   );
 }
@@ -99,6 +117,8 @@ function PaneAction({ icon, iconColor = "#C41E3A", label, hint, onClick, disable
 export function MobileUsersScreen() {
   const pageSize = 20;
   const [rows, setRows] = useState([]);
+  const [planMap, setPlanMap] = useState({});
+  const planMapRef = useRef({});
   const [totalRecords, setTotalRecords] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -181,6 +201,21 @@ export function MobileUsersScreen() {
         setRows(next);
         setTotalRecords(res.totalRecords ?? 0);
         setPaneUser((prev) => (prev ? next.find((r) => r.appUserId === prev.appUserId) ?? prev : prev));
+        const missing = next.filter((u) => !(u.appUserId in planMapRef.current));
+        if (missing.length) {
+          Promise.all(missing.map(async (u) => {
+            try {
+              const detail = await getAppUserDetail(u.appUserId);
+              return [u.appUserId, detail && typeof detail === "object" ? detail : null];
+            } catch {
+              return [u.appUserId, null];
+            }
+          })).then((entries) => {
+            if (cancelled) return;
+            planMapRef.current = { ...planMapRef.current, ...Object.fromEntries(entries) };
+            setPlanMap(planMapRef.current);
+          });
+        }
       })
       .catch((err) => {
         if (cancelled) return;
@@ -498,6 +533,8 @@ export function MobileUsersScreen() {
         if (planCloseTimer.current) clearTimeout(planCloseTimer.current);
         planCloseTimer.current = setTimeout(() => {
           setPlanTarget(null);
+          delete planMapRef.current[planTarget.appUserId];
+          setPlanMap({ ...planMapRef.current });
           load();
         }, 1500);
       } else {
@@ -655,7 +692,7 @@ export function MobileUsersScreen() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[rgba(0,0,0,0.06)] bg-[#F7FAFC]">
-                {["Name", "Username", "Registration No.", "Course", "App ID", "Device", "Status", "AI Access", "Last Login", "Details"].map(h => (
+                {["Name", "Username", "Registration No.", "Course", "Plan", "Device", "Status", "AI Access", "Last Login", "Details"].map(h => (
                   <th key={h} className="text-left px-4 py-3 text-[11px] font-semibold text-[#718096] uppercase tracking-wide">{h}</th>
                 ))}
               </tr>
@@ -679,7 +716,9 @@ export function MobileUsersScreen() {
                   <td className="px-4 py-3 font-mono text-xs text-[#718096]">{u.userName || "—"}</td>
                   <td className="px-4 py-3 text-xs text-[#718096]">{u.registrationNo || "—"}</td>
                   <td className="px-4 py-3 text-[#718096] max-w-52 truncate">{u.course || "—"}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-[#718096]">{u.appUserId}</td>
+                  <td className="px-4 py-3">
+                    <PlanBadge plan={planOf(planMap[u.appUserId])} pending={!(u.appUserId in planMap)} />
+                  </td>
                   <td className="px-4 py-3 text-[#718096] max-w-40 truncate">{u.deviceId || "—"}</td>
                   <td className="px-4 py-3"><StatusBadge status={u.status ? "Active" : "Inactive"} /></td>
                   <td className="px-4 py-3">
@@ -758,7 +797,10 @@ export function MobileUsersScreen() {
                 <h3 className="text-[11px] font-semibold text-[#718096] uppercase tracking-wide">Basic information</h3>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-[rgba(0,0,0,0.07)] bg-[#F7FAFC] p-4">
                   <InfoItem label="Registration No" value={paneUser.registrationNo} />
-                  <InfoItem label="App ID" value={paneUser.appUserId} mono />
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] font-semibold text-[#A0AEC0] uppercase tracking-wide">Plan</span>
+                    <div><PlanBadge plan={planOf(planMap[paneUser.appUserId])} pending={!(paneUser.appUserId in planMap)} /></div>
+                  </div>
                   <InfoItem label="Mobile" value={paneUser.mobile} />
                   <InfoItem label="Email" value={paneUser.email} />
                   <div className="col-span-2"><InfoItem label="Course" value={paneUser.course} /></div>
@@ -778,7 +820,7 @@ export function MobileUsersScreen() {
               </section>
               <section className="flex flex-col gap-2.5">
                 <h3 className="text-[11px] font-semibold text-[#718096] uppercase tracking-wide">Actions</h3>
-                <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <PaneAction
                     icon={<GraduationCap size={16} />}
                     iconColor="#2563EB"

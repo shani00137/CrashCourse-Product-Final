@@ -35,7 +35,6 @@ import {
   getClientSession,
   getCountries,
   getPublicCourses,
-  getPublicServices,
   getStripe,
   getStripePlan,
   loginClient,
@@ -279,25 +278,6 @@ function CourseCard({ course, inCart, onAdd, onBuy }) {
   );
 }
 
-function ServiceCard({ service }) {
-  return (
-    <article className="group flex items-center gap-4 px-5 py-4 transition hover:bg-white">
-      <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[#C41E3A]/10 text-[#C41E3A]">
-        <Sparkles size={18} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <h3 className="truncate text-sm font-bold text-slate-900">{service.serviceName || "Service"}</h3>
-        <p className="mt-0.5 text-xs text-slate-500">Professional add-on service</p>
-      </div>
-      <div className="flex-shrink-0 text-right">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Sale rate</p>
-        <p className="mt-0.5 text-base font-bold tracking-tight text-[#C41E3A]">{formatPrice(service.salePrice)}</p>
-      </div>
-      <CheckCircle2 size={18} className="hidden flex-shrink-0 text-emerald-500 sm:block" />
-    </article>
-  );
-}
-
 function AppPromo() {
   const highlights = [
     { icon: BookOpen, title: "Full course material", text: "Read lessons and notes after enrollment." },
@@ -367,9 +347,8 @@ function AppPromo() {
   );
 }
 
-function Catalog({ courses, loading, error, onReload, cart, onAdd, onBuy, services, servicesLoading, servicesError }) {
+function Catalog({ courses, loading, error, onReload, cart, onAdd, onBuy }) {
   const [query, setQuery] = useState("");
-  const [showAllServices, setShowAllServices] = useState(false);
   const filtered = courses.filter(course => {
     const value = query.trim().toLowerCase();
     if (!value) return true;
@@ -378,7 +357,6 @@ function Catalog({ courses, loading, error, onReload, cart, onAdd, onBuy, servic
       (course.courseCode || "").toLowerCase().includes(value)
     );
   });
-  const visibleServices = showAllServices ? services : services.slice(0, 10);
 
   return (
     <>
@@ -533,64 +511,6 @@ function Catalog({ courses, loading, error, onReload, cart, onAdd, onBuy, servic
             ))}
           </div>
         ) : null}
-      </section>
-
-      <section id="services" className="mx-auto max-w-7xl px-4 pb-14 sm:px-6 lg:px-8">
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#C41E3A]">Support services</p>
-              <h2 className="mt-2 text-2xl font-bold tracking-tight text-slate-900">Services &amp; rates</h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-500">
-                Professional add-ons you can book alongside your course enrollment.
-              </p>
-            </div>
-            <span className="inline-flex w-fit items-center gap-2 rounded-full bg-[#C41E3A]/5 px-3 py-1.5 text-xs font-semibold text-[#C41E3A]">
-              <Sparkles size={14} /> Available add-ons
-            </span>
-          </div>
-
-          {servicesLoading ? (
-            <div className="mt-7 flex items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 py-12 text-sm text-slate-500">
-              <Loader2 size={22} className="animate-spin text-[#C41E3A]" /> Loading services...
-            </div>
-          ) : null}
-
-          {!servicesLoading && servicesError ? (
-            <div className="mt-7 flex flex-col items-center rounded-2xl border border-rose-200 bg-rose-50 px-6 py-10 text-center">
-              <AlertCircle size={28} className="text-[#C41E3A]" />
-              <p className="mt-3 text-sm font-semibold text-rose-900">{servicesError}</p>
-            </div>
-          ) : null}
-
-          {!servicesLoading && !servicesError && services.length === 0 ? (
-            <div className="mt-7 rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-6 py-10 text-center text-sm text-slate-500">
-              Services will appear here once they are available.
-            </div>
-          ) : null}
-
-          {!servicesLoading && !servicesError && services.length > 0 ? (
-            <>
-              <div className="mt-7 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50/60">
-                {visibleServices.map(service => (
-                  <ServiceCard key={service.serviceId} service={service} />
-                ))}
-              </div>
-              {services.length > 10 ? (
-                <div className="mt-5 flex justify-center">
-                  <button
-                    type="button"
-                    onClick={() => setShowAllServices(current => !current)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-[#C41E3A] shadow-sm transition hover:border-[#C41E3A] hover:bg-[#C41E3A]/5"
-                  >
-                    {showAllServices ? "Show less" : `Show more (${services.length - 10} more)`}
-                    <ArrowRight size={15} className={showAllServices ? "rotate-90" : ""} />
-                  </button>
-                </div>
-              ) : null}
-            </>
-          ) : null}
-        </div>
       </section>
 
       <AppPromo />
@@ -1287,9 +1207,6 @@ export function Storefront() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [cart, setCart] = useState(() => getCart());
-  const [services, setServices] = useState([]);
-  const [servicesLoading, setServicesLoading] = useState(true);
-  const [servicesError, setServicesError] = useState("");
 
   const loadCourses = async () => {
     setLoading(true);
@@ -1304,22 +1221,8 @@ export function Storefront() {
     }
   };
 
-  const loadServices = async () => {
-    setServicesLoading(true);
-    try {
-      const data = await getPublicServices();
-      setServices(data);
-      setServicesError("");
-    } catch (e) {
-      setServicesError(e instanceof Error ? e.message : "Unable to load services.");
-    } finally {
-      setServicesLoading(false);
-    }
-  };
-
   useEffect(() => {
     loadCourses();
-    loadServices();
   }, []);
 
   const handleAdd = course => {
@@ -1360,9 +1263,6 @@ export function Storefront() {
                 cart={cart}
                 onAdd={handleAdd}
                 onBuy={handleBuy}
-                services={services}
-                servicesLoading={servicesLoading}
-                servicesError={servicesError}
               />
             }
           />
