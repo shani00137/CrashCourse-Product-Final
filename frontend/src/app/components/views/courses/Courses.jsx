@@ -18,9 +18,11 @@ import {
   Mic,
   Image as ImageIcon,
   Smartphone,
-  Loader2
+  Loader2,
+  FileText
 } from "lucide-react";
 import { Btn, BouncingDots, Card, Input, Modal, Select } from "../../shared/ui";
+import { RichTextEditor } from "../../shared/RichTextEditor";
 import {
   getAllCourses,
   saveCourse,
@@ -30,6 +32,7 @@ import {
   deleteCourseMaterial,
   uploadCourseMaterial,
   downloadCourseMaterial,
+  saveCourseMaterialText,
   courseFileUrl
 } from "../../../../services/courseService";
 const MAX_MATERIAL_UPLOAD_BYTES = 500 * 1024 * 1024;
@@ -48,7 +51,12 @@ function CoursesScreen() {
   const [formCode, setFormCode] = useState("");
   const [formName, setFormName] = useState("");
   const [formSaleRate, setFormSaleRate] = useState("0");
+  const [formDiscount, setFormDiscount] = useState("0");
   const [formIsForMobile, setFormIsForMobile] = useState(true);
+  const [formDescription, setFormDescription] = useState("");
+  const [formDuration, setFormDuration] = useState("");
+  const [formLevel, setFormLevel] = useState("");
+  const [formInstructor, setFormInstructor] = useState("");
   const [formPhoto, setFormPhoto] = useState(null);
   const [formPhotoPreview, setFormPhotoPreview] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -59,9 +67,13 @@ function CoursesScreen() {
   const [materialsError, setMaterialsError] = useState(null);
   const [materialType, setMaterialType] = useState("PDF");
   const [materialFile, setMaterialFile] = useState(null);
+  const [materialTitle, setMaterialTitle] = useState("");
+  const [materialContent, setMaterialContent] = useState("");
   const [downloadingIds, setDownloadingIds] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [savingText, setSavingText] = useState(false);
+  const [previewMaterial, setPreviewMaterial] = useState(null);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3500);
@@ -114,7 +126,12 @@ function CoursesScreen() {
     setFormCode("");
     setFormName("");
     setFormSaleRate("0");
+    setFormDiscount("0");
     setFormIsForMobile(true);
+    setFormDescription("");
+    setFormDuration("");
+    setFormLevel("");
+    setFormInstructor("");
     setFormPhoto(null);
     updatePhotoPreview(null);
     setFormError(null);
@@ -125,7 +142,12 @@ function CoursesScreen() {
     setFormCode(c.courseCode);
     setFormName(c.courseName);
     setFormSaleRate(String(c.saleRate ?? 0));
+    setFormDiscount(String(c.discount ?? 0));
     setFormIsForMobile(c.isForMobile !== false);
+    setFormDescription(c.courseDescription ?? "");
+    setFormDuration(c.courseDuration ?? "");
+    setFormLevel(c.courseLevel ?? "");
+    setFormInstructor(c.instructorName ?? "");
     setFormPhoto(null);
     updatePhotoPreview(coursePhotoUrl(c.coursePhotourl));
     setFormError(null);
@@ -136,12 +158,17 @@ function CoursesScreen() {
     const code = formCode.trim();
     const name = formName.trim();
     const saleRate = Number(formSaleRate);
+    const discount = Number(formDiscount);
     if (!code || !name) {
       setFormError("Please enter both Course Code and Course Name.");
       return;
     }
     if (formSaleRate.trim() === "" || Number.isNaN(saleRate) || saleRate < 0) {
       setFormError("Please enter a valid Sale Rate (0 or greater).");
+      return;
+    }
+    if (formDiscount.trim() === "" || Number.isNaN(discount) || discount < 0 || discount > 100) {
+      setFormError("Please enter a valid Discount percentage between 0 and 100.");
       return;
     }
     setSaving(true);
@@ -151,7 +178,12 @@ function CoursesScreen() {
       fd.append("CourseCode", code);
       fd.append("CourseName", name);
       fd.append("SaleRate", String(saleRate));
+      fd.append("Discount", String(discount));
       fd.append("IsForMobile", formIsForMobile ? "true" : "false");
+      fd.append("CourseDescription", formDescription);
+      fd.append("CourseDuration", formDuration);
+      fd.append("CourseLevel", formLevel);
+      fd.append("InstructorName", formInstructor);
       if (formPhoto) fd.append("CoursePhoto", formPhoto);
       if (editing) {
         fd.append("CourseId", String(editing.courseId));
@@ -185,6 +217,8 @@ function CoursesScreen() {
     setMaterialsError(null);
     setMaterialType("PDF");
     setMaterialFile(null);
+    setMaterialTitle("");
+    setMaterialContent("");
     setUploadProgress(0);
     loadMaterials(c.courseId);
   };
@@ -240,10 +274,14 @@ function CoursesScreen() {
       const fd = new FormData();
       fd.append("CourseId", String(materialCourse.courseId));
       fd.append("MaterialType", materialType);
+      fd.append("Title", materialTitle);
+      fd.append("ContentHtml", materialContent);
       fd.append("CourseUrl", materialFile);
       const msg = await uploadCourseMaterial(fd, setUploadProgress);
       showToast("success", msg || "Uploaded successfully");
       setMaterialFile(null);
+      setMaterialTitle("");
+      setMaterialContent("");
       await loadMaterials(materialCourse.courseId);
     } catch (err) {
       setMaterialsError(err instanceof Error ? err.message : "Failed to upload file.");
@@ -251,8 +289,36 @@ function CoursesScreen() {
       setUploading(false);
     }
   };
-  const typeBadge = (t) => t === "PDF" ? "bg-red-50 text-red-600" : t === "Video" ? "bg-blue-50 text-blue-600" : "bg-purple-50 text-purple-600";
-  const materialTypeIcon = (t) => t === "PDF" ? <File size={12} /> : t === "Video" ? <Video size={12} /> : <Mic size={12} />;
+  const handleSaveTextMaterial = async (e) => {
+    e.preventDefault();
+    if (!materialCourse) return;
+    if (!materialContent.trim()) {
+      setMaterialsError("Please enter text for the course material.");
+      return;
+    }
+    setSavingText(true);
+    setMaterialsError(null);
+    try {
+      const msg = await saveCourseMaterialText({
+        courseId: materialCourse.courseId,
+        materialType: "Text",
+        title: materialTitle.trim() || "Text Material",
+        contentHtml: materialContent,
+        courseUrl: "",
+        sortOrder: materials.length + 1
+      });
+      showToast("success", msg || "Text material saved successfully");
+      setMaterialTitle("");
+      setMaterialContent("");
+      await loadMaterials(materialCourse.courseId);
+    } catch (err) {
+      setMaterialsError(err instanceof Error ? err.message : "Failed to save text material.");
+    } finally {
+      setSavingText(false);
+    }
+  };
+  const typeBadge = (t) => t === "PDF" ? "bg-red-50 text-red-600" : t === "Video" ? "bg-blue-50 text-blue-600" : t === "Text" ? "bg-emerald-50 text-emerald-600" : "bg-purple-50 text-purple-600";
+  const materialTypeIcon = (t) => t === "PDF" ? <File size={12} /> : t === "Video" ? <Video size={12} /> : t === "Text" ? <FileText size={12} /> : <Mic size={12} />;
   const searching = search.trim() !== debouncedSearch;
   return <div className="flex flex-col gap-5">
       <div className="flex items-center justify-between">
@@ -297,7 +363,7 @@ function CoursesScreen() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[rgba(0,0,0,0.06)] bg-[#F7FAFC]">
-                {["ID", "Photo", "Course Code", "Course Name", "Sale Rate", "Mobile", "Attachment", "Status", "Actions"].map((h) => <th key={h} className="text-left px-4 py-3 text-[11px] font-semibold text-[#718096] uppercase tracking-wide whitespace-nowrap">{h}</th>)}
+                {["ID", "Photo", "Course Code", "Course Name", "Level", "Duration", "Instructor", "Sale Rate", "Discount", "Mobile", "Attachment", "Status", "Actions"].map((h) => <th key={h} className="text-left px-4 py-3 text-[11px] font-semibold text-[#718096] uppercase tracking-wide whitespace-nowrap">{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -314,7 +380,13 @@ function CoursesScreen() {
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-[#C41E3A] font-medium whitespace-nowrap">{c.courseCode}</td>
                   <td className="px-4 py-3 font-medium text-[#1A202C]">{c.courseName}</td>
+                  <td className="px-4 py-3 text-xs text-[#1A202C] whitespace-nowrap">{c.courseLevel ?? "—"}</td>
+                  <td className="px-4 py-3 text-xs text-[#1A202C] whitespace-nowrap">{c.courseDuration ?? "—"}</td>
+                  <td className="px-4 py-3 text-xs text-[#1A202C] whitespace-nowrap">{c.instructorName ?? "—"}</td>
                   <td className="px-4 py-3 font-mono text-xs text-[#1A202C] whitespace-nowrap">{Number(c.saleRate ?? 0).toFixed(2)}</td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    {Number(c.discount ?? 0) > 0 ? <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-[#C41E3A] border border-rose-200">{Number(c.discount).toFixed(0)}%</span> : <span className="text-xs text-gray-400">&mdash;</span>}
+                  </td>
                   <td className="px-4 py-3">
                     {c.isForMobile ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                         <Smartphone size={11} /> Mobile
@@ -395,7 +467,25 @@ function CoursesScreen() {
           <form onSubmit={handleSaveCourse} className="flex flex-col gap-4">
             <Input label="Course Code" placeholder="e.g. MDS-101" value={formCode} onChange={(e) => setFormCode(e.target.value)} required />
             <Input label="Course Name" placeholder="Full course name" value={formName} onChange={(e) => setFormName(e.target.value)} required />
-            <div className="grid grid-cols-2 gap-4">
+            <div className="flex flex-col gap-1">
+              <label className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Course Description</label>
+              <div className="rounded-lg border border-[rgba(0,0,0,0.12)] bg-white">
+                <RichTextEditor
+                  value={formDescription}
+                  onChange={setFormDescription}
+                  placeholder="Describe this course... (supports rich text, images and lists)"
+                  minHeight="min-h-[90px]"
+                  maxHeight="max-h-[180px]"
+                  showSymbols={false}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-4">
+              <Input label="Level" placeholder="e.g. Beginner" value={formLevel} onChange={(e) => setFormLevel(e.target.value)} />
+              <Input label="Duration" placeholder="e.g. 12 weeks" value={formDuration} onChange={(e) => setFormDuration(e.target.value)} />
+              <Input label="Instructor" placeholder="Instructor name" value={formInstructor} onChange={(e) => setFormInstructor(e.target.value)} />
+            </div>
+            <div className="grid grid-cols-3 gap-4">
               <div className="flex flex-col gap-1">
                 <label className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Sale Rate</label>
                 <input
@@ -407,6 +497,20 @@ function CoursesScreen() {
     onChange={(e) => setFormSaleRate(e.target.value)}
     className="h-10 px-3 rounded-lg border border-[rgba(0,0,0,0.12)] bg-white text-sm text-[#1A202C] placeholder-[#A0AEC0] focus:outline-none focus:border-[#C41E3A] focus:ring-1 focus:ring-[#C41E3A] transition"
   />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Discount (%)</label>
+                <input
+    type="number"
+    min="0"
+    max="100"
+    step="1"
+    placeholder="0"
+    value={formDiscount}
+    onChange={(e) => setFormDiscount(e.target.value)}
+    className="h-10 px-3 rounded-lg border border-[rgba(0,0,0,0.12)] bg-white text-sm text-[#1A202C] placeholder-[#A0AEC0] focus:outline-none focus:border-[#C41E3A] focus:ring-1 focus:ring-[#C41E3A] transition"
+  />
+                <span className="text-[11px] text-[#718096]">Leave 0 for no discount.</span>
               </div>
               <div className="flex flex-col gap-1">
                 <label className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Course Photo</label>
@@ -469,7 +573,13 @@ function CoursesScreen() {
                       </td>
                       <td className="px-4 py-2.5">
                         <div className="flex items-center gap-1">
-                          <button
+                          {m.contentHtml ? <button
+                            title="View text material"
+                            onClick={() => setPreviewMaterial(m)}
+                            className="p-1.5 rounded-lg text-[#718096] hover:text-emerald-600 hover:bg-emerald-50 transition"
+                          >
+                            <BookOpen size={14} />
+                          </button> : <button
                             title={downloadingIds.includes(m.courseMaterialId) ? "Downloading…" : "Download"}
                             onClick={() => downloadMaterial(m)}
                             disabled={downloadingIds.includes(m.courseMaterialId)}
@@ -478,7 +588,7 @@ function CoursesScreen() {
                             {downloadingIds.includes(m.courseMaterialId)
                               ? <Loader2 size={14} className="animate-spin" />
                               : <Download size={14} />}
-                          </button>
+                          </button>}
                           <button title="Delete attachment" onClick={() => handleDeleteMaterial(m)} className="p-1.5 rounded-lg text-[#718096] hover:text-red-600 hover:bg-red-50 transition"><Trash2 size={14} /></button>
                         </div>
                       </td>
@@ -503,15 +613,16 @@ function CoursesScreen() {
               <p className="text-xs font-semibold text-[#1A202C] uppercase tracking-wide">Add New Attachment</p>
               <div className="grid grid-cols-2 gap-3">
                 <Select label="Course Material" options={["PDF", "Video", "Audio"]} value={materialType} onChange={setMaterialType} />
-                <div className="flex flex-col gap-1">
-                  <label className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Course File</label>
-                  <input
+                <Input label="Title (optional)" placeholder="e.g. Lecture 1" value={materialTitle} onChange={(e) => setMaterialTitle(e.target.value)} />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Course File</label>
+                <input
     type="file"
     accept=".pdf,video/*,audio/*"
     onChange={(e) => setMaterialFile(e.target.files?.[0] ?? null)}
     className="h-10 px-2 rounded-lg border border-[rgba(0,0,0,0.12)] bg-white text-sm text-[#1A202C] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-[#FFF0F2] file:text-[#C41E3A] file:text-xs file:font-medium"
   />
-                </div>
               </div>
               {uploading && <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between text-xs">
@@ -523,14 +634,42 @@ function CoursesScreen() {
                   </div>
                 </div>}
               <div className="flex gap-2 justify-end">
-                <Btn variant="ghost" onClick={() => setMaterialFile(null)}>Reset</Btn>
-                <Btn type="submit" variant="primary" disabled={uploading} className={uploading ? "cursor-wait" : ""}>
-                  {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                  Upload
-                </Btn>
-              </div>
-            </form>
+              <Btn variant="ghost" onClick={() => { setMaterialFile(null); setMaterialTitle(""); }}>Reset</Btn>
+              <Btn type="submit" variant="primary" disabled={uploading} className={uploading ? "cursor-wait" : ""}>
+                {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                Upload
+              </Btn>
+            </div>
+          </form>
+
+          {
+    /* Add rich text material */
+  }
+          <form onSubmit={handleSaveTextMaterial} className="flex flex-col gap-3 border border-[rgba(0,0,0,0.08)] rounded-xl p-4">
+            <p className="text-xs font-semibold text-[#1A202C] uppercase tracking-wide">Add Text Material</p>
+            <Input label="Title (optional)" placeholder="e.g. Chapter notes" value={materialTitle} onChange={(e) => setMaterialTitle(e.target.value)} />
+            <div className="rounded-lg border border-[rgba(0,0,0,0.12)] bg-white">
+              <RichTextEditor
+                value={materialContent}
+                onChange={setMaterialContent}
+                placeholder="Write course material here... (supports bold, lists, images and symbols)"
+                minHeight="min-h-[100px]"
+                maxHeight="max-h-[220px]"
+              />
+            </div>
+            <div className="flex gap-2 justify-end">
+              <Btn variant="ghost" onClick={() => { setMaterialTitle(""); setMaterialContent(""); }}>Reset</Btn>
+              <Btn type="submit" variant="primary" disabled={savingText} className={savingText ? "cursor-wait" : ""}>
+                {savingText && <Loader2 size={14} className="animate-spin" />}
+                Save Text Material
+              </Btn>
+            </div>
+          </form>
           </div>
+        </Modal>}
+
+      {previewMaterial && <Modal title={previewMaterial.title || previewMaterial.fileName || "Text Material"} onClose={() => setPreviewMaterial(null)} className="max-w-3xl">
+          <div className="text-sm text-[#1A202C] leading-relaxed [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5" dangerouslySetInnerHTML={{ __html: previewMaterial.contentHtml ?? "" }} />
         </Modal>}
 
       {

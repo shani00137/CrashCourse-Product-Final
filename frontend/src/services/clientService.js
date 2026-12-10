@@ -80,7 +80,11 @@ function normalizeCourse(course) {
     coursePhotoUrl: photo,
     saleRate: Number(c.saleRate) || 0,
     isForMobile: c.isForMobile !== false,
-    isActive: c.isActive !== false
+    isActive: c.isActive !== false,
+    courseDescription: typeof c.courseDescription === "string" ? c.courseDescription : "",
+    courseDuration: typeof c.courseDuration === "string" ? c.courseDuration : "",
+    courseLevel: typeof c.courseLevel === "string" ? c.courseLevel : "",
+    instructorName: typeof c.instructorName === "string" ? c.instructorName : ""
   };
 }
 

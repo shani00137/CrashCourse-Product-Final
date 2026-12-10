@@ -49,8 +49,13 @@ namespace MdLabScience.Controllers
                                  CourseUrl = c.CourseUrl,
                                  IsActive = c.IsActive,
                                  SaleRate = c.SaleRate,
+                                 Discount = c.Discount,
                                  IsForMobile = c.IsForMobile,
-                                 CoursePhotourl = c.CoursePhotourl
+                                 CoursePhotourl = c.CoursePhotourl,
+                                 CourseDescription = c.CourseDescription,
+                                 CourseDuration = c.CourseDuration,
+                                 CourseLevel = c.CourseLevel,
+                                 InstructorName = c.InstructorName
                              }).OrderByDescending(x => x.CourseId).ToList();
 
                 var pagedData = Query
@@ -99,8 +104,13 @@ namespace MdLabScience.Controllers
                         CourseUrl = x.CourseUrl,
                         IsActive = x.IsActive,
                         SaleRate = x.SaleRate,
+                        Discount = x.Discount,
                         IsForMobile = x.IsForMobile,
-                        CoursePhotourl = x.CoursePhotourl
+                        CoursePhotourl = x.CoursePhotourl,
+                        CourseDescription = x.CourseDescription,
+                        CourseDuration = x.CourseDuration,
+                        CourseLevel = x.CourseLevel,
+                        InstructorName = x.InstructorName
                     })
                     .ToList();
                 return Ok(Query.Select(WithPublicPath).ToList());
@@ -118,7 +128,12 @@ namespace MdLabScience.Controllers
                 value.CourseName = Request.Form["CourseName"];
                 value.CourseCode = Request.Form["CourseCode"];
                 value.SaleRate = ParseDouble(Request.Form["SaleRate"]);
+                value.Discount = ParseDouble(Request.Form["Discount"]);
                 value.IsForMobile = ParseBool(Request.Form["IsForMobile"], true);
+                value.CourseDescription = Request.Form["CourseDescription"];
+                value.CourseDuration = Request.Form["CourseDuration"];
+                value.CourseLevel = Request.Form["CourseLevel"];
+                value.InstructorName = Request.Form["InstructorName"];
 
                 var CheckPresence = db.CourseTbs.Where(x => x.CourseCode == value.CourseCode).Any();
                 if (CheckPresence == false)
@@ -163,8 +178,13 @@ namespace MdLabScience.Controllers
                     courseTb.CourseName = value.CourseName;
                     courseTb.CourseUrl = value.CourseUrl;
                     courseTb.SaleRate = value.SaleRate;
+                    courseTb.Discount = value.Discount;
                     courseTb.IsForMobile = value.IsForMobile;
                     courseTb.CoursePhotourl = value.CoursePhotourl;
+                    courseTb.CourseDescription = value.CourseDescription;
+                    courseTb.CourseDuration = value.CourseDuration;
+                    courseTb.CourseLevel = value.CourseLevel;
+                    courseTb.InstructorName = value.InstructorName;
                     courseTb.IsActive = true;
                     db.CourseTbs.Add(courseTb);
                     db.SaveChanges();
@@ -189,6 +209,10 @@ namespace MdLabScience.Controllers
 
                 value.CourseId = int.Parse(Request.Form["CourseId"]);
                 value.MaterialType = Request.Form["MaterialType"];
+                value.Title = Request.Form["Title"];
+                value.ContentHtml = Request.Form["ContentHtml"];
+                int.TryParse(Request.Form["SortOrder"], out int sortOrder);
+                value.SortOrder = sortOrder;
                 var file = Request.Form.Files.Count > 0 ?
                     Request.Form.Files[0] : null;
 
@@ -219,13 +243,55 @@ namespace MdLabScience.Controllers
                     courseTb.MaterialType = value.MaterialType;
                     courseTb.FileName = Path.GetFileName(file.FileName);
                     courseTb.CourseUrl = value.CourseUrl;
+                    courseTb.Title = value.Title;
+                    courseTb.ContentHtml = value.ContentHtml;
+                    courseTb.SortOrder = value.SortOrder;
 
+                    db.CourseMaterialTbs.Add(courseTb);
+                    db.SaveChanges();
+                    ResponseMessage = "Save Succesfuly";
+                }
+                else if (!string.IsNullOrWhiteSpace(value.ContentHtml) || !string.IsNullOrWhiteSpace(value.Title))
+                {
+                    CourseMaterialTb courseTb = new CourseMaterialTb();
+                    courseTb.CourseId = value.CourseId;
+                    courseTb.MaterialType = string.IsNullOrWhiteSpace(value.MaterialType) ? "Text" : value.MaterialType;
+                    courseTb.FileName = string.IsNullOrWhiteSpace(value.Title) ? "Text Material" : value.Title;
+                    courseTb.CourseUrl = "";
+                    courseTb.Title = value.Title;
+                    courseTb.ContentHtml = value.ContentHtml;
+                    courseTb.SortOrder = value.SortOrder;
                     db.CourseMaterialTbs.Add(courseTb);
                     db.SaveChanges();
                     ResponseMessage = "Save Succesfuly";
                 }
             }
             return Ok(ResponseMessage);
+        }
+
+        [HttpPost]
+        [Route("api/Course/SaveCourseMaterialText")]
+        public IActionResult SaveCourseMaterialText([FromBody] CourseMaterialModel value)
+        {
+            using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
+            {
+                if (value == null || value.CourseId <= 0)
+                    return BadRequest(new { succeeded = false, message = "Invalid course material." });
+
+                var courseTb = new CourseMaterialTb
+                {
+                    CourseId = value.CourseId,
+                    MaterialType = string.IsNullOrWhiteSpace(value.MaterialType) ? "Text" : value.MaterialType,
+                    FileName = string.IsNullOrWhiteSpace(value.Title) ? "Text Material" : value.Title,
+                    CourseUrl = value.CourseUrl ?? "",
+                    Title = value.Title,
+                    ContentHtml = value.ContentHtml,
+                    SortOrder = value.SortOrder
+                };
+                db.CourseMaterialTbs.Add(courseTb);
+                db.SaveChanges();
+                return Ok("Save Succesfuly");
+            }
         }
 
         [HttpGet]
@@ -245,7 +311,10 @@ namespace MdLabScience.Controllers
                                  CourseMaterialId = c.CourseMaterialId,
                                  FileName = c.FileName,
                                  CourseName = a.CourseName,
-                                 Questions = db.QuestionsTBs.Where(x => x.CourseId == CourseId).Count()
+                                 Questions = db.QuestionsTBs.Where(x => x.CourseId == CourseId).Count(),
+                                 ContentHtml = c.ContentHtml,
+                                 Title = c.Title,
+                                 SortOrder = c.SortOrder
                              }).OrderByDescending(x => x.CourseMaterialId).ToList();
                 string CourseName = Query.Select(x => x.CourseName).FirstOrDefault();
                 int? Question = Query.Select(x => x.Questions).FirstOrDefault();
@@ -255,7 +324,7 @@ namespace MdLabScience.Controllers
                 }
                 var list = new List<CourseMaterialModel>(Query);
                 list.Add(new CourseMaterialModel { Questions = Question, CourseId = CourseId, MaterialType = "MCQS", CourseUrl = "", CourseMaterialId = 1000, CourseName = CourseName, FileName = "MCQS" });
-                return Ok(list.OrderByDescending(x => x.CourseMaterialId));
+                return Ok(list.OrderByDescending(x => x.SortOrder).ThenByDescending(x => x.CourseMaterialId));
             }
         }
 
@@ -416,7 +485,12 @@ namespace MdLabScience.Controllers
                 value.CourseCode = Request.Form["CourseCode"];
                 value.CourseId = int.Parse(Request.Form["CourseId"]);
                 value.SaleRate = ParseDouble(Request.Form["SaleRate"]);
+                value.Discount = ParseDouble(Request.Form["Discount"]);
                 value.IsForMobile = ParseBool(Request.Form["IsForMobile"], true);
+                value.CourseDescription = Request.Form["CourseDescription"];
+                value.CourseDuration = Request.Form["CourseDuration"];
+                value.CourseLevel = Request.Form["CourseLevel"];
+                value.InstructorName = Request.Form["InstructorName"];
 
                 var Query = db.CourseTbs.Where(x => x.CourseId == value.CourseId).FirstOrDefault();
                 if (Query != null)
@@ -471,7 +545,12 @@ namespace MdLabScience.Controllers
                     Query.CourseCode = value.CourseCode;
                     Query.CourseName = value.CourseName;
                     Query.SaleRate = value.SaleRate;
+                    Query.Discount = value.Discount;
                     Query.IsForMobile = value.IsForMobile;
+                    Query.CourseDescription = value.CourseDescription;
+                    Query.CourseDuration = value.CourseDuration;
+                    Query.CourseLevel = value.CourseLevel;
+                    Query.InstructorName = value.InstructorName;
                     db.SaveChanges();
                     ResponseMessage = "Update Succesfuly";
                 }

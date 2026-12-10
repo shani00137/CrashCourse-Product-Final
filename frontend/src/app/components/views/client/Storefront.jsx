@@ -23,7 +23,6 @@ import {
   ShoppingCart,
   Smartphone,
   Sparkles,
-  Trash2,
   User,
   UserPlus,
   X
@@ -45,6 +44,8 @@ import {
   addToCart,
   cartTotal,
   clearCart,
+  courseDiscount,
+  effectiveRate,
   formatPrice,
   getCart,
   removeFromCart
@@ -56,6 +57,40 @@ const inputClass =
 
 const PLAY_STORE_URL =
   "https://play.google.com/store/apps/details?id=com.onlinecrashcourse.app&pcampaignid=web_share";
+
+const WHATSAPP_NUMBER = String(import.meta.env.VITE_WHATSAPP_NUMBER || "").replace(/\D/g, "");
+const WHATSAPP_MESSAGE =
+  import.meta.env.VITE_WHATSAPP_MESSAGE ||
+  "Hi Crash Course! I'd like to know more about your courses.";
+
+function WhatsAppLogo({ className = "" }) {
+  return (
+    <svg viewBox="0 0 32 32" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M19.11 17.26c-.29-.15-1.71-.84-1.98-.94-.27-.1-.46-.15-.66.15-.2.29-.76.94-.93 1.13-.17.2-.34.22-.63.07-.29-.15-1.23-.45-2.34-1.44-.86-.77-1.44-1.72-1.61-2.01-.17-.29-.02-.45.13-.6.13-.13.29-.34.44-.51.15-.17.2-.29.29-.49.1-.2.05-.37-.02-.51-.07-.15-.66-1.59-.9-2.18-.24-.57-.48-.49-.66-.5h-.56c-.2 0-.51.07-.78.37-.27.29-1.02 1-1.02 2.44 0 1.44 1.05 2.83 1.2 3.03.15.2 2.07 3.16 5.02 4.43.7.3 1.25.48 1.68.61.7.22 1.34.19 1.85.12.56-.08 1.71-.7 1.95-1.37.24-.68.24-1.26.17-1.38-.07-.12-.27-.19-.56-.34z" />
+      <path d="M16.01 3C8.83 3 3 8.83 3 16.01c0 2.3.6 4.54 1.74 6.51L3 29l6.64-1.71a13 13 0 0 0 6.37 1.62h.01c7.18 0 13.01-5.83 13.01-13.01C29.03 8.83 23.19 3 16.01 3zm0 23.72h-.01a10.8 10.8 0 0 1-5.51-1.51l-.4-.24-4.09 1.06 1.1-3.99-.26-.41a10.78 10.78 0 0 1-1.66-5.75c0-5.96 4.85-10.81 10.82-10.81 2.89 0 5.61 1.13 7.65 3.17a10.75 10.75 0 0 1 3.17 7.65c0 5.97-4.85 10.82-10.81 10.82z" />
+    </svg>
+  );
+}
+
+function WhatsAppFloatButton() {
+  if (!WHATSAPP_NUMBER) return null;
+  const href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(WHATSAPP_MESSAGE)}`;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label="Chat with us on WhatsApp"
+      className="group fixed bottom-6 right-6 z-50 hidden h-14 w-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-xl shadow-emerald-900/25 transition hover:scale-105 hover:bg-[#1FA855] md:flex"
+    >
+      <span className="pointer-events-none absolute inset-0 animate-ping rounded-full bg-[#25D366]/40" />
+      <WhatsAppLogo className="relative h-7 w-7" />
+      <span className="pointer-events-none absolute right-full mr-3 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+        Chat on WhatsApp
+      </span>
+    </a>
+  );
+}
 
 function PlayStoreButton({ light = false, className = "" }) {
   return (
@@ -110,7 +145,7 @@ function CourseImage({ course, className = "" }) {
   );
 }
 
-function Header({ cartCount }) {
+function Header() {
   const [open, setOpen] = useState(false);
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 backdrop-blur-xl">
@@ -137,15 +172,6 @@ function Header({ cartCount }) {
           <a href="#why-us" className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900">
             Why us
           </a>
-          <Link to="/store/cart" className="relative flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900">
-            <ShoppingCart size={17} />
-            Cart
-            {cartCount > 0 ? (
-              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#C41E3A] px-1.5 text-[10px] font-bold text-white">
-                {cartCount}
-              </span>
-            ) : null}
-          </Link>
         </nav>
 
         <button
@@ -167,10 +193,6 @@ function Header({ cartCount }) {
             <a href="/store#app" onClick={() => setOpen(false)} className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
               Mobile app
             </a>
-            <Link to="/store/cart" onClick={() => setOpen(false)} className="flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
-              <span className="flex items-center gap-2"><ShoppingCart size={16} /> Cart</span>
-              <span className="text-xs text-slate-500">{cartCount}</span>
-            </Link>
           </div>
         </div>
       ) : null}
@@ -216,9 +238,21 @@ function Footer() {
   );
 }
 
-function CourseCard({ course, inCart, onAdd, onBuy }) {
+function CourseCard({ course, onBuy, onView }) {
+  const openDetails = () => onView(course);
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-slate-200/70">
+    <article
+      onClick={openDetails}
+      role="button"
+      tabIndex={0}
+      onKeyDown={event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openDetails();
+        }
+      }}
+      className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-slate-200/70 focus:outline-none focus:ring-4 focus:ring-[#C41E3A]/10"
+    >
       <div className="relative h-52 overflow-hidden bg-slate-100">
         <CourseImage course={course} className="transition duration-500 group-hover:scale-[1.03]" />
         <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/50 to-transparent" />
@@ -232,41 +266,42 @@ function CourseCard({ course, inCart, onAdd, onBuy }) {
             </span>
           ) : null}
         </div>
+        {courseDiscount(course) > 0 ? (
+          <span className="absolute right-3 top-3 rounded-full bg-[#C41E3A] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white shadow-lg shadow-[#C41E3A]/30">
+            -{courseDiscount(course)}%
+          </span>
+        ) : null}
       </div>
 
       <div className="flex flex-1 flex-col p-5">
         <h3 className="line-clamp-2 text-[15px] font-bold leading-snug text-slate-900">
           {course.courseName || "Untitled course"}
         </h3>
-        <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
-          <BadgeCheck size={14} className="text-emerald-600" />
-          Verified curriculum
-          <span className="text-slate-300">•</span>
-          Read in app
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+          <span className="inline-flex items-center gap-1"><BadgeCheck size={13} className="text-emerald-600" /> Verified</span>
+          {course.courseLevel ? <><span className="text-slate-300">•</span><span>{course.courseLevel}</span></> : null}
+          {course.courseDuration ? <><span className="text-slate-300">•</span><span>{course.courseDuration}</span></> : null}
         </div>
 
         <div className="mt-5 flex items-end justify-between gap-3 border-t border-slate-100 pt-4">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Course price</p>
-            <p className="mt-0.5 text-xl font-bold tracking-tight text-slate-900">{formatPrice(course.saleRate)}</p>
+            {courseDiscount(course) > 0 ? (
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
+                <p className="text-xl font-bold tracking-tight text-[#C41E3A]">{formatPrice(effectiveRate(course))}</p>
+                <p className="text-sm font-semibold text-slate-400 line-through">{formatPrice(course.saleRate)}</p>
+              </div>
+            ) : (
+              <p className="mt-0.5 text-xl font-bold tracking-tight text-slate-900">{formatPrice(course.saleRate)}</p>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onAdd(course)}
-              disabled={inCart}
-              className={`inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition ${
-                inCart
-                  ? "cursor-default bg-emerald-50 text-emerald-700"
-                  : "border border-slate-200 text-slate-700 hover:border-[#C41E3A] hover:text-[#C41E3A]"
-              }`}
-            >
-              {inCart ? <Check size={14} /> : <ShoppingCart size={14} />}
-              {inCart ? "In cart" : "Add to cart"}
-            </button>
-            <button
-              type="button"
-              onClick={() => onBuy(course)}
+              onClick={event => {
+                event.stopPropagation();
+                onBuy(course);
+              }}
               className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#C41E3A] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#A0192F]"
             >
               Enroll <ArrowRight size={14} />
@@ -275,6 +310,158 @@ function CourseCard({ course, inCart, onAdd, onBuy }) {
         </div>
       </div>
     </article>
+  );
+}
+
+function CourseDetailModal({ course, onBuy, onClose }) {
+  useEffect(() => {
+    const onKeyDown = event => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  const details = [
+    course.courseLevel ? { label: "Level", value: course.courseLevel } : null,
+    course.courseDuration ? { label: "Duration", value: course.courseDuration } : null,
+    course.instructorName ? { label: "Instructor", value: course.instructorName } : null
+  ].filter(Boolean);
+
+  const includes = [
+    "Full course material in the mobile app",
+    "Practice exercises and timed tests",
+    "Access on any Android device",
+    "One account for web and app"
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-6" onClick={onClose}>
+      <div
+        className="relative max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+        onClick={event => event.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-500 shadow-sm transition hover:text-slate-900"
+          aria-label="Close course details"
+        >
+          <X size={16} />
+        </button>
+
+        <div className="grid gap-0 lg:grid-cols-[1fr_360px]">
+          <div className="p-5 sm:p-8">
+            <div className="overflow-hidden rounded-2xl bg-slate-100">
+              <div className="h-56 sm:h-72">
+                <CourseImage course={course} />
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-2">
+              {course.courseCode ? (
+                <span className="rounded-full bg-rose-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-[#C41E3A]">
+                  {course.courseCode}
+                </span>
+              ) : null}
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-700">
+                <BadgeCheck size={12} /> Verified curriculum
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-600">
+                <Smartphone size={12} /> App access
+              </span>
+            </div>
+
+            <h2 className="mt-4 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              {course.courseName || "Untitled course"}
+            </h2>
+
+            {details.length ? (
+              <div className="mt-5 grid grid-cols-3 gap-3">
+                {details.map(item => (
+                  <div key={item.label} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{item.label}</p>
+                    <p className="mt-1 text-sm font-semibold text-slate-900">{item.value}</p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="mt-6">
+              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">About this course</h3>
+              {course.courseDescription ? (
+                <div
+                  className="mt-2 text-sm leading-relaxed text-slate-600 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_img]:my-3 [&_img]:max-w-full [&_img]:rounded-lg"
+                  dangerouslySetInnerHTML={{ __html: course.courseDescription }}
+                />
+              ) : (
+                <p className="mt-2 text-sm leading-relaxed text-slate-500">
+                  Build confidence with a structured crash course designed for busy health care professionals. Study the full material, review exercises, and prepare with timed tests.
+                </p>
+              )}
+            </div>
+
+            <div className="mt-6">
+              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">What's included</h3>
+              <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+                {includes.map(item => (
+                  <li key={item} className="flex items-start gap-2 text-sm text-slate-600">
+                    <CheckCircle2 size={17} className="mt-0.5 flex-shrink-0 text-emerald-600" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 bg-slate-50/70 p-5 sm:p-8 lg:border-l lg:border-t-0">
+            <div className="lg:sticky lg:top-4">
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">One-time payment</p>
+              {courseDiscount(course) > 0 ? (
+                <>
+                  <div className="mt-1 flex flex-wrap items-baseline gap-3">
+                    <p className="text-4xl font-bold tracking-tight text-[#C41E3A]">{formatPrice(effectiveRate(course))}</p>
+                    <p className="text-lg font-semibold text-slate-400 line-through">{formatPrice(course.saleRate)}</p>
+                  </div>
+                  <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-emerald-700">
+                    <Sparkles size={12} /> Save {courseDiscount(course)}% today
+                  </span>
+                </>
+              ) : (
+                <p className="mt-1 text-4xl font-bold tracking-tight text-slate-900">{formatPrice(course.saleRate)}</p>
+              )}
+              <p className="mt-1 text-xs text-slate-500">Full course access. No subscription.</p>
+
+              <div className="mt-6 space-y-3">
+                <button
+                  type="button"
+                  onClick={() => onBuy(course)}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#C41E3A] px-5 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#A0192F]"
+                >
+                  Enroll now <ArrowRight size={16} />
+                </button>
+              </div>
+
+              <div className="mt-6 space-y-2.5 rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-600">
+                <p className="flex items-center gap-2"><ShieldCheck size={14} className="text-emerald-600" /> Secure Stripe checkout</p>
+                <p className="flex items-center gap-2"><Smartphone size={14} className="text-emerald-600" /> Read material in the app</p>
+                <p className="flex items-center gap-2"><BadgeCheck size={14} className="text-emerald-600" /> Verified content</p>
+              </div>
+
+              <div className="mt-6 flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
+                <div className="h-12 w-14 flex-shrink-0 overflow-hidden rounded-lg bg-slate-100">
+                  <CourseImage course={course} />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-slate-900">{course.courseName}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">{course.courseCode || "Mobile crash course"}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -347,8 +534,9 @@ function AppPromo() {
   );
 }
 
-function Catalog({ courses, loading, error, onReload, cart, onAdd, onBuy }) {
+function Catalog({ courses, loading, error, onReload, onBuy }) {
   const [query, setQuery] = useState("");
+  const [detailCourse, setDetailCourse] = useState(null);
   const filtered = courses.filter(course => {
     const value = query.trim().toLowerCase();
     if (!value) return true;
@@ -378,9 +566,6 @@ function Catalog({ courses, loading, error, onReload, cart, onAdd, onBuy }) {
               <a href="#courses" className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-[#A0192F] shadow-xl shadow-black/10 transition hover:bg-rose-50">
                 Browse courses <ArrowRight size={16} />
               </a>
-              <Link to="/store/cart" className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-5 py-3 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/20">
-                <ShoppingCart size={16} /> View cart
-              </Link>
               <PlayStoreButton />
             </div>
             <div className="mt-9 flex flex-wrap gap-x-7 gap-y-3 text-sm text-white/80">
@@ -422,7 +607,12 @@ function Catalog({ courses, loading, error, onReload, cart, onAdd, onBuy }) {
                 </div>
                 <div className="mt-5 grid grid-cols-2 gap-2 text-center">
                   <div className="rounded-xl bg-slate-50 p-3">
-                    <p className="text-lg font-bold text-slate-900">{formatPrice(courses[0]?.saleRate ?? 0)}</p>
+                    <p className={`text-lg font-bold ${courses[0] && courseDiscount(courses[0]) > 0 ? "text-[#C41E3A]" : "text-slate-900"}`}>
+                      {formatPrice(courses[0] ? effectiveRate(courses[0]) : 0)}
+                    </p>
+                    {courses[0] && courseDiscount(courses[0]) > 0 ? (
+                      <p className="text-[10px] font-semibold text-slate-400 line-through">{formatPrice(courses[0].saleRate)}</p>
+                    ) : null}
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">One-time</p>
                   </div>
                   <div className="rounded-xl bg-slate-50 p-3">
@@ -504,14 +694,24 @@ function Catalog({ courses, loading, error, onReload, cart, onAdd, onBuy }) {
               <CourseCard
                 key={course.courseId}
                 course={course}
-                inCart={cart.some(item => item.courseId === course.courseId)}
-                onAdd={onAdd}
                 onBuy={onBuy}
+                onView={setDetailCourse}
               />
             ))}
           </div>
         ) : null}
       </section>
+
+      {detailCourse ? (
+        <CourseDetailModal
+          course={detailCourse}
+          onBuy={course => {
+            onBuy(course);
+            setDetailCourse(null);
+          }}
+          onClose={() => setDetailCourse(null)}
+        />
+      ) : null}
 
       <AppPromo />
 
@@ -533,94 +733,6 @@ function Catalog({ courses, loading, error, onReload, cart, onAdd, onBuy }) {
         </div>
       </section>
     </>
-  );
-}
-
-function CartPage({ cart, onRemove, onCheckout }) {
-  const total = cartTotal(cart);
-  return (
-    <section className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#C41E3A]">Your selection</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">Course cart</h1>
-          <p className="mt-2 text-sm text-slate-500">Review your courses before creating your account and paying.</p>
-        </div>
-        <Link to="/store" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:border-[#C41E3A] hover:text-[#C41E3A]">
-          <ArrowLeft size={15} /> Continue shopping
-        </Link>
-      </div>
-
-      {cart.length === 0 ? (
-        <div className="mt-10 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-20 text-center">
-          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-rose-50 text-[#C41E3A]">
-            <ShoppingCart size={24} />
-          </span>
-          <h2 className="mt-4 text-lg font-bold text-slate-900">Your cart is empty</h2>
-          <p className="mt-1 text-sm text-slate-500">Add a course from the catalog to get started.</p>
-          <Link to="/store" className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#C41E3A] px-5 py-3 text-sm font-semibold text-white hover:bg-[#A0192F]">
-            Browse courses <ArrowRight size={15} />
-          </Link>
-        </div>
-      ) : (
-        <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_340px]">
-          <div className="space-y-3">
-            {cart.map(course => (
-              <div key={course.courseId} className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="h-20 w-24 flex-shrink-0 overflow-hidden rounded-xl bg-slate-100">
-                  <CourseImage course={course} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{course.courseCode || "Course"}</p>
-                  <h3 className="mt-0.5 truncate text-sm font-bold text-slate-900">{course.courseName}</h3>
-                  <p className="mt-1 text-sm font-semibold text-[#C41E3A]">{formatPrice(course.saleRate)}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onRemove(course.courseId)}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-[#C41E3A]"
-                  aria-label={`Remove ${course.courseName}`}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            ))}
-          </div>
-
-          <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Order summary</h2>
-            <div className="mt-4 space-y-2.5 text-sm">
-              <div className="flex justify-between text-slate-600">
-                <span>Courses</span>
-                <span>{cart.length}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Subtotal</span>
-                <span>{formatPrice(total)}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Tax</span>
-                <span>Included</span>
-              </div>
-            </div>
-            <div className="mt-4 flex items-end justify-between border-t border-slate-100 pt-4">
-              <span className="text-sm font-semibold text-slate-700">Total</span>
-              <span className="text-2xl font-bold tracking-tight text-slate-900">{formatPrice(total)}</span>
-            </div>
-            <button
-              type="button"
-              onClick={onCheckout}
-              className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#C41E3A] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#A0192F]"
-            >
-              Continue to checkout <ArrowRight size={16} />
-            </button>
-            <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-500">
-              <Lock size={12} /> Secure Stripe card payment
-            </p>
-          </aside>
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -725,19 +837,24 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered }) {
         <textarea className={`${inputClass} h-24 resize-none py-3`} value={form.address} onChange={e => update("address", e.target.value)} placeholder="Street, city, country" autoComplete="street-address" />
       </Field>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Username" icon={User}>
-          <input className={inputClass} value={form.userName} onChange={e => update("userName", e.target.value)} placeholder="Choose a username" autoComplete="username" />
-        </Field>
-        <div className="hidden sm:block" />
-        <Field label="Password" icon={Lock}>
-          <div className="relative">
-            <input className={`${inputClass} pr-10`} value={form.password} onChange={e => update("password", e.target.value)} placeholder="At least 6 characters" type={showPassword ? "text" : "password"} autoComplete="new-password" />
-            <button type="button" onClick={() => setShowPassword(value => !value)} className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500 hover:text-slate-800">
-              {showPassword ? "Hide" : "Show"}
-            </button>
-          </div>
-        </Field>
+      <div className="space-y-4">
+        <div className="flex items-center gap-3 border-t border-slate-100 pt-5">
+          <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Account security</span>
+          <span className="h-px flex-1 bg-slate-100" />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Username" icon={User}>
+            <input className={inputClass} value={form.userName} onChange={e => update("userName", e.target.value)} placeholder="Choose a username" autoComplete="username" />
+          </Field>
+          <Field label="Password" icon={Lock}>
+            <div className="relative">
+              <input className={`${inputClass} pr-10`} value={form.password} onChange={e => update("password", e.target.value)} placeholder="At least 6 characters" type={showPassword ? "text" : "password"} autoComplete="new-password" />
+              <button type="button" onClick={() => setShowPassword(value => !value)} className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500 hover:text-slate-800">
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+          </Field>
+        </div>
         <Field label="Confirm password" icon={Lock}>
           <input className={inputClass} value={form.confirmPassword} onChange={e => update("confirmPassword", e.target.value)} placeholder="Re-enter password" type={showPassword ? "text" : "password"} autoComplete="new-password" />
         </Field>
@@ -758,6 +875,17 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered }) {
         {loading ? <Loader2 size={17} className="animate-spin" /> : <UserPlus size={17} />}
         {loading ? "Creating your account..." : "Create account & continue to payment"}
       </button>
+      <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-center">
+        <span className="flex flex-col items-center gap-1 text-[10px] font-semibold text-slate-500">
+          <ShieldCheck size={14} className="text-emerald-600" /> Encrypted
+        </span>
+        <span className="flex flex-col items-center gap-1 text-[10px] font-semibold text-slate-500">
+          <CreditCard size={14} className="text-emerald-600" /> Stripe
+        </span>
+        <span className="flex flex-col items-center gap-1 text-[10px] font-semibold text-slate-500">
+          <Smartphone size={14} className="text-emerald-600" /> App access
+        </span>
+      </div>
       <p className="text-center text-xs leading-relaxed text-slate-500">
         Your account starts with a 5-day trial. Completing payment unlocks the course(s) in your cart.
       </p>
@@ -884,7 +1012,7 @@ function PaymentStep({ cart, session, onSuccess, onUseAnotherAccount }) {
     try {
       for (let index = 0; index < cart.length; index += 1) {
         const course = cart[index];
-        if (Number(course.saleRate) <= 0) {
+        if (effectiveRate(course) <= 0) {
           setProgress(`Enrolling in ${course.courseName || "free course"}...`);
           const enrolled = await confirmPayment({
             appUserId: session.appUserId,
@@ -951,25 +1079,44 @@ function PaymentStep({ cart, session, onSuccess, onUseAnotherAccount }) {
         </button>
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-5">
-        <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-          <CreditCard size={17} className="text-[#C41E3A]" /> Card details
-        </h3>
-        <p className="mt-1 text-xs text-slate-500">Payments are processed securely by Stripe. We never store your card details.</p>
-        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
-          <div ref={cardMountRef} className="min-h-10" />
-          {loadingPlan ? (
-            <div className="flex items-center gap-2 py-2 text-xs text-slate-500">
-              <Loader2 size={14} className="animate-spin" /> Loading secure payment form...
-            </div>
-          ) : null}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/60 px-5 py-3.5">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <CreditCard size={17} className="text-[#C41E3A]" /> Card details
+          </h3>
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-700">
+            <Lock size={11} /> Encrypted
+          </span>
+        </div>
+        <div className="p-5">
+          <p className="text-xs text-slate-500">Payments are processed securely by Stripe. We never store your card details.</p>
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
+            <div ref={cardMountRef} className="min-h-10" />
+            {loadingPlan ? (
+              <div className="flex items-center gap-2 py-2 text-xs text-slate-500">
+                <Loader2 size={14} className="animate-spin" /> Loading secure payment form...
+              </div>
+            ) : null}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-[10px] font-semibold text-slate-500">
+            <span className="inline-flex items-center gap-1"><ShieldCheck size={12} className="text-emerald-600" /> 256-bit SSL</span>
+            <span className="h-3 w-px bg-slate-200" />
+            <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5">VISA</span>
+            <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5">Mastercard</span>
+            <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5">Amex</span>
+          </div>
         </div>
       </div>
 
       {plan && plan.configured ? (
-        <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
-          <ShieldCheck size={16} className="mt-0.5 flex-shrink-0 text-emerald-600" />
-          <span>Your card will be charged once per course in your cart. Total: <strong className="text-slate-900">{formatPrice(total)}</strong>.</span>
+        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-sm text-slate-600">Amount due today</span>
+            <span className="text-lg font-bold tracking-tight text-slate-900">{formatPrice(total)}</span>
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+            Your card will be charged once per course in your cart. No recurring subscription.
+          </p>
         </div>
       ) : null}
 
@@ -991,6 +1138,9 @@ function PaymentStep({ cart, session, onSuccess, onUseAnotherAccount }) {
       </button>
       <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-500">
         <ShieldCheck size={12} /> PCI-compliant payment powered by Stripe
+      </p>
+      <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-500">
+        <CheckCircle2 size={12} className="text-emerald-600" /> Course access is added to your account instantly
       </p>
     </div>
   );
@@ -1022,7 +1172,7 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
   }, []);
 
   if (cart.length === 0) {
-    return <Navigate to="/store/cart" replace />;
+    return <Navigate to="/store" replace />;
   }
 
   const handleRegistered = registeredSession => {
@@ -1055,90 +1205,171 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
 
   const primaryCourse = cart[0];
 
+  const step = mode === "payment" ? 2 : 1;
+
   return (
     <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#C41E3A]">Secure checkout</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
-            {mode === "payment" ? "Complete your payment" : "Create your account"}
+            {mode === "payment" ? "Complete your payment" : mode === "login" ? "Sign in to continue" : "Create your account"}
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-slate-500">
             {mode === "payment"
               ? "Enter your card details to unlock the courses in your cart."
-              : "Register with the same details used in the Crash Course mobile app, then pay securely with Stripe."}
+              : mode === "login"
+                ? "Sign in with the account you already use in the Crash Course mobile app."
+                : "Register with the same details used in the Crash Course mobile app, then pay securely with Stripe."}
           </p>
         </div>
-        <Link to="/store/cart" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:border-[#C41E3A] hover:text-[#C41E3A]">
-          <ArrowLeft size={15} /> Back to cart
+        <Link to="/store" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:border-[#C41E3A] hover:text-[#C41E3A]">
+          <ArrowLeft size={15} /> Back to courses
         </Link>
       </div>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_360px]">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
-          {mode === "payment" && session ? (
-            <PaymentStep
-              cart={cart}
-              session={session}
-              onSuccess={handlePaid}
-              onUseAnotherAccount={handleUseAnother}
-            />
-          ) : mode === "login" ? (
-            <SignInForm onSignedIn={handleSignedIn} onCancel={() => setMode("register")} />
-          ) : (
-            <>
-              <div className="mb-6 flex items-center justify-between gap-3">
-                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                  <UserPlus size={17} className="text-[#C41E3A]" /> Personal information
-                </h2>
-                <button type="button" onClick={() => setMode("login")} className="text-xs font-semibold text-[#C41E3A] hover:underline">
-                  Already registered? Sign in
-                </button>
-              </div>
-              {error ? (
-                <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
-                  <AlertCircle size={17} className="mt-0.5 flex-shrink-0" />
-                  <span>{error}</span>
-                </div>
-              ) : null}
-              <RegisterForm
+      <ol className="mt-7 grid gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:grid-cols-3 sm:p-4">
+        {[
+          { id: 1, label: "Your account", text: "Personal details" },
+          { id: 2, label: "Payment", text: "Secure Stripe card" },
+          { id: 3, label: "Course access", text: "Read in the app" }
+        ].map(item => {
+          const active = step === item.id;
+          const done = step > item.id;
+          return (
+            <li
+              key={item.id}
+              className={`flex items-center gap-3 rounded-xl px-3 py-2.5 ${active ? "bg-rose-50" : done ? "bg-emerald-50/60" : "bg-slate-50/60"}`}
+            >
+              <span
+                className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                  active
+                    ? "bg-[#C41E3A] text-white"
+                    : done
+                      ? "bg-emerald-600 text-white"
+                      : "bg-white text-slate-400 ring-1 ring-slate-200"
+                }`}
+              >
+                {done ? <Check size={14} /> : item.id}
+              </span>
+              <span className="leading-tight">
+                <span className={`block text-xs font-bold ${active ? "text-[#C41E3A]" : done ? "text-emerald-700" : "text-slate-600"}`}>{item.label}</span>
+                <span className="block text-[11px] text-slate-500">{item.text}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_360px]">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/60 px-5 py-4 sm:px-7">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              {mode === "payment" ? (
+                <><Lock size={17} className="text-[#C41E3A]" /> Payment details</>
+              ) : mode === "login" ? (
+                <><LogIn size={17} className="text-[#C41E3A]" /> Account sign in</>
+              ) : (
+                <><UserPlus size={17} className="text-[#C41E3A]" /> Create your account</>
+              )}
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-700">
+              <ShieldCheck size={12} /> Secure
+            </span>
+          </div>
+          <div className="p-5 sm:p-7">
+            {mode === "payment" && session ? (
+              <PaymentStep
                 cart={cart}
-                countries={countries}
-                countriesLoading={countriesLoading}
-                onRegistered={handleRegistered}
+                session={session}
+                onSuccess={handlePaid}
+                onUseAnotherAccount={handleUseAnother}
               />
-            </>
-          )}
+            ) : mode === "login" ? (
+              <SignInForm onSignedIn={handleSignedIn} onCancel={() => setMode("register")} />
+            ) : (
+              <>
+                <div className="mb-6 flex items-center justify-between gap-3">
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <User size={17} className="text-[#C41E3A]" /> Personal information
+                  </h2>
+                  <button type="button" onClick={() => setMode("login")} className="text-xs font-semibold text-[#C41E3A] hover:underline">
+                    Already registered? Sign in
+                  </button>
+                </div>
+                {error ? (
+                  <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
+                    <AlertCircle size={17} className="mt-0.5 flex-shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                ) : null}
+                <RegisterForm
+                  cart={cart}
+                  countries={countries}
+                  countriesLoading={countriesLoading}
+                  onRegistered={handleRegistered}
+                />
+              </>
+            )}
+          </div>
         </div>
 
-        <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Your cart</h2>
-          <div className="mt-4 space-y-3">
-            {cart.map(course => (
-              <div key={course.courseId} className="flex items-start gap-3">
-                <div className="h-12 w-14 flex-shrink-0 overflow-hidden rounded-lg bg-slate-100">
-                  <CourseImage course={course} />
+        <aside className="h-fit overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:sticky lg:top-24">
+          <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/60 px-5 py-4">
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <ShoppingCart size={16} className="text-[#C41E3A]" /> Order summary
+            </h2>
+            {mode !== "payment" ? (
+              <Link to="/store" className="text-xs font-semibold text-slate-500 hover:text-[#C41E3A]">Edit</Link>
+            ) : null}
+          </div>
+          <div className="p-5">
+            <div className="space-y-3">
+              {cart.map(course => (
+                <div key={course.courseId} className="flex items-start gap-3">
+                  <div className="h-14 w-16 flex-shrink-0 overflow-hidden rounded-lg bg-slate-100">
+                    <CourseImage course={course} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{course.courseCode || "Course"}</p>
+                    <p className="mt-0.5 truncate text-xs font-bold text-slate-900">{course.courseName}</p>
+                    <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
+                      <p className="text-xs font-semibold text-[#C41E3A]">{formatPrice(effectiveRate(course))}</p>
+                      {courseDiscount(course) > 0 ? (
+                        <p className="text-[10px] font-semibold text-slate-400 line-through">{formatPrice(course.saleRate)}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                  {mode !== "payment" ? (
+                    <button type="button" onClick={() => onRemove(course.courseId)} className="rounded-lg p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#C41E3A]" aria-label={`Remove ${course.courseName}`}>
+                      <X size={14} />
+                    </button>
+                  ) : null}
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-bold text-slate-900">{course.courseName}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">{formatPrice(course.saleRate)}</p>
-                </div>
-                {mode !== "payment" ? (
-                  <button type="button" onClick={() => onRemove(course.courseId)} className="text-slate-400 hover:text-[#C41E3A]" aria-label={`Remove ${course.courseName}`}>
-                    <X size={14} />
-                  </button>
-                ) : null}
+              ))}
+            </div>
+
+            <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-sm">
+              <div className="flex justify-between text-slate-600">
+                <span>Courses</span>
+                <span>{cart.length}</span>
               </div>
-            ))}
-          </div>
-          <div className="mt-5 flex items-end justify-between border-t border-slate-100 pt-4">
-            <span className="text-sm font-semibold text-slate-700">Total</span>
-            <span className="text-2xl font-bold tracking-tight text-slate-900">{formatPrice(cartTotal(cart))}</span>
-          </div>
-          <div className="mt-4 space-y-2 rounded-xl bg-slate-50 p-3 text-[11px] text-slate-600">
-            <p className="flex items-center gap-1.5"><ShieldCheck size={13} className="text-emerald-600" /> Secure Stripe payment</p>
-            <p className="flex items-center gap-1.5"><Smartphone size={13} className="text-emerald-600" /> Course access in the mobile app</p>
-            {primaryCourse ? <p className="flex items-center gap-1.5"><BookOpen size={13} className="text-emerald-600" /> Registration course: {primaryCourse.courseName}</p> : null}
+              <div className="flex justify-between text-slate-600">
+                <span>Tax</span>
+                <span>Included</span>
+              </div>
+            </div>
+            <div className="mt-4 flex items-end justify-between rounded-xl bg-slate-50 px-4 py-3">
+              <span className="text-sm font-semibold text-slate-700">Total</span>
+              <span className="text-2xl font-bold tracking-tight text-slate-900">{formatPrice(cartTotal(cart))}</span>
+            </div>
+
+            <div className="mt-4 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-[11px] text-slate-600">
+              <p className="flex items-center gap-1.5"><ShieldCheck size={13} className="text-emerald-600" /> Secure Stripe payment</p>
+              <p className="flex items-center gap-1.5"><Smartphone size={13} className="text-emerald-600" /> Course access in the mobile app</p>
+              <p className="flex items-center gap-1.5"><BadgeCheck size={13} className="text-emerald-600" /> 5-day trial starts after registration</p>
+              {primaryCourse ? <p className="flex items-center gap-1.5"><BookOpen size={13} className="text-emerald-600" /> Registration course: {primaryCourse.courseName}</p> : null}
+            </div>
           </div>
         </aside>
       </div>
@@ -1173,7 +1404,12 @@ function SuccessPage({ cart }) {
                   <p className="truncate text-sm font-semibold text-slate-900">{course.courseName}</p>
                   <p className="mt-0.5 text-xs text-slate-500">{course.courseCode || "Course"}</p>
                 </div>
-                <span className="text-sm font-semibold text-slate-700">{formatPrice(course.saleRate)}</span>
+                <div className="text-right">
+                  <span className="text-sm font-semibold text-slate-700">{formatPrice(effectiveRate(course))}</span>
+                  {courseDiscount(course) > 0 ? (
+                    <p className="text-[10px] font-semibold text-slate-400 line-through">{formatPrice(course.saleRate)}</p>
+                  ) : null}
+                </div>
               </div>
             ))}
           </div>
@@ -1190,9 +1426,6 @@ function SuccessPage({ cart }) {
           <div className="mt-7 flex flex-col gap-3 sm:flex-row">
             <Link to="/store" className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#C41E3A] px-5 py-3 text-sm font-bold text-white hover:bg-[#A0192F]">
               Browse more courses <ArrowRight size={16} />
-            </Link>
-            <Link to="/store/cart" className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:border-[#C41E3A] hover:text-[#C41E3A]">
-              <ShoppingCart size={16} /> View cart
             </Link>
           </div>
         </div>
@@ -1225,22 +1458,14 @@ export function Storefront() {
     loadCourses();
   }, []);
 
-  const handleAdd = course => {
-    setCart(current => addToCart(current, course));
-  };
-
   const handleBuy = course => {
-    const next = addToCart(cart, course);
+    const next = addToCart([], course);
     setCart(next);
-    navigate("/store/cart");
+    navigate("/store/checkout");
   };
 
   const handleRemove = courseId => {
     setCart(current => removeFromCart(current, courseId));
-  };
-
-  const handleCheckout = () => {
-    navigate("/store/checkout");
   };
 
   const handlePaid = () => {
@@ -1249,7 +1474,7 @@ export function Storefront() {
 
   return (
     <div className="min-h-screen bg-[#F7FAFC] font-['Inter',sans-serif] text-slate-900">
-      <Header cartCount={cart.length} />
+      <Header />
       <main>
         <Routes>
           <Route
@@ -1260,13 +1485,10 @@ export function Storefront() {
                 loading={loading}
                 error={error}
                 onReload={loadCourses}
-                cart={cart}
-                onAdd={handleAdd}
                 onBuy={handleBuy}
               />
             }
           />
-          <Route path="cart" element={<CartPage cart={cart} onRemove={handleRemove} onCheckout={handleCheckout} />} />
           <Route path="checkout" element={<CheckoutPage cart={cart} onRemove={handleRemove} onPaid={handlePaid} />} />
           <Route path="success" element={<SuccessPage cart={cart} />} />
           <Route path="login" element={<ClientLoginPage />} />
@@ -1275,6 +1497,7 @@ export function Storefront() {
         </Routes>
       </main>
       <Footer />
+      <WhatsAppFloatButton />
     </div>
   );
 }

@@ -32,8 +32,21 @@ function clearCart() {
   return [];
 }
 
+function courseDiscount(item) {
+  const discount = Number(item?.discount) || 0;
+  if (discount <= 0) return 0;
+  return Math.min(discount, 100);
+}
+
+function effectiveRate(item) {
+  const rate = Number(item?.saleRate) || 0;
+  const discount = courseDiscount(item);
+  if (discount <= 0) return rate;
+  return Math.round(rate * (1 - discount / 100) * 100) / 100;
+}
+
 function cartTotal(items) {
-  return items.reduce((total, item) => total + (Number(item.saleRate) || 0), 0);
+  return items.reduce((total, item) => total + effectiveRate(item), 0);
 }
 
 function formatPrice(value) {
@@ -49,6 +62,8 @@ export {
   addToCart,
   cartTotal,
   clearCart,
+  courseDiscount,
+  effectiveRate,
   formatPrice,
   getCart,
   removeFromCart,

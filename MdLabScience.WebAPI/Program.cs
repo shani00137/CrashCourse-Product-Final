@@ -67,6 +67,9 @@ try
     Log.Information("MdLabScience WebAPI starting up");
 
     builder.Services.AddSingleton<MdLabScience.Services.R2StorageService>();
+    builder.Services.AddHttpClient();
+    builder.Services.AddSingleton<MdLabScience.Services.WhatsAppService>();
+    builder.Services.AddSingleton<MdLabScience.Services.WhatsAppBotService>();
     builder.Services.AddControllers(options =>
         options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true);
     builder.Services.AddEndpointsApiExplorer();
@@ -322,6 +325,37 @@ try
             IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('CourseTb') AND name = 'CoursePhotourl')
             BEGIN
                 ALTER TABLE CourseTb ADD CoursePhotourl NVARCHAR(500) NULL;
+            END
+            IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('CourseTb') AND name = 'CourseDescription')
+            BEGIN
+                ALTER TABLE CourseTb ADD CourseDescription NVARCHAR(MAX) NULL;
+            END
+            IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('CourseTb') AND name = 'CourseDuration')
+            BEGIN
+                ALTER TABLE CourseTb ADD CourseDuration NVARCHAR(100) NULL;
+            END
+            IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('CourseTb') AND name = 'CourseLevel')
+            BEGIN
+                ALTER TABLE CourseTb ADD CourseLevel NVARCHAR(100) NULL;
+            END
+            IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('CourseTb') AND name = 'InstructorName')
+            BEGIN
+                ALTER TABLE CourseTb ADD InstructorName NVARCHAR(200) NULL;
+            END
+        ");
+
+            RunMigration("CourseMaterialTb Title/ContentHtml/SortOrder", @"
+            IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('CourseMaterialTb') AND name = 'Title')
+            BEGIN
+                ALTER TABLE CourseMaterialTb ADD Title NVARCHAR(300) NULL;
+            END
+            IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('CourseMaterialTb') AND name = 'ContentHtml')
+            BEGIN
+                ALTER TABLE CourseMaterialTb ADD ContentHtml NVARCHAR(MAX) NULL;
+            END
+            IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('CourseMaterialTb') AND name = 'SortOrder')
+            BEGIN
+                ALTER TABLE CourseMaterialTb ADD SortOrder INT NOT NULL DEFAULT 0;
             END
         ");
 

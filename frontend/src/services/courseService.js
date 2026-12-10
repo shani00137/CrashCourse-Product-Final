@@ -21,7 +21,12 @@ async function getCourseMaterials(courseId) {
 async function deleteCourseMaterial(courseMaterialId) {
   return apiFetch(`/api/Course/api/Course/DeleteCourseMaterial/${courseMaterialId}`);
 }
-function uploadCourseMaterial(form, onProgress) {
+async function saveCourseMaterialText(payload) {
+  return apiFetch("/api/Course/api/Course/SaveCourseMaterialText", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}function uploadCourseMaterial(form, onProgress) {
   return new Promise((resolve, reject) => {
     const token = getToken();
     const xhr = new XMLHttpRequest();
@@ -102,6 +107,7 @@ export {
   getAllCourses,
   getCourseMaterials,
   saveCourse,
+  saveCourseMaterialText,
   updateCourse,
   uploadCourseMaterial
 };

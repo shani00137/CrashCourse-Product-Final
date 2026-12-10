@@ -130,6 +130,8 @@ namespace MdLabScience.DbContext
             {
                 entity.HasKey(e => e.CourseMaterialId);
                 entity.ToTable("CourseMaterialTb");
+                entity.Property(e => e.ContentHtml).HasColumnType("nvarchar(max)");
+                entity.Property(e => e.Title).HasMaxLength(300);
             });
             modelBuilder.Entity<CourseTb>(entity =>
             {
@@ -138,6 +140,10 @@ namespace MdLabScience.DbContext
                 entity.Property(e => e.SaleRate).HasColumnType("float");
                 entity.Property(e => e.IsForMobile).HasColumnType("bit");
                 entity.Property(e => e.CoursePhotourl).HasMaxLength(500);
+                entity.Property(e => e.CourseDescription).HasColumnType("nvarchar(max)");
+                entity.Property(e => e.CourseDuration).HasMaxLength(100);
+                entity.Property(e => e.CourseLevel).HasMaxLength(100);
+                entity.Property(e => e.InstructorName).HasMaxLength(200);
             });
             modelBuilder.Entity<DataFlowTransferTB>(entity =>
             {

@@ -134,7 +134,7 @@ namespace MdLabScience.Controllers
                             return Ok(new { succeeded = false, configured = true, message = "Course not found." });
                         }
 
-                        amountMinorUnits = StripeService.ToMinorUnits(course.SaleRate);
+                        amountMinorUnits = StripeService.ToMinorUnits(EffectiveCourseRate(course));
                         itemName = course.CourseName ?? "Course access";
                     }
                     else
@@ -436,6 +436,24 @@ namespace MdLabScience.Controllers
             }
         }
 
+        // Applies the course discount percentage (0-100) to the sale rate so the
+        // advertised price and the amount charged always match.
+        private static double EffectiveCourseRate(CourseTb? course)
+        {
+            if (course == null)
+            {
+                return 0;
+            }
+
+            var discount = Math.Clamp(course.Discount, 0, 100);
+            if (discount <= 0)
+            {
+                return course.SaleRate;
+            }
+
+            return Math.Round(course.SaleRate * (1 - discount / 100.0), 2, MidpointRounding.AwayFromZero);
+        }
+
         // The expected price (smallest unit) for the item being paid for:
         // the course's sale rate when a course is set, otherwise the Pro price.
         private static long ExpectedAmountMinorUnits(
@@ -446,7 +464,7 @@ namespace MdLabScience.Controllers
             if (courseId.HasValue)
             {
                 var course = db.CourseTbs.Where(x => x.CourseId == courseId.Value).FirstOrDefault();
-                return course == null ? 0 : StripeService.ToMinorUnits(course.SaleRate);
+                return course == null ? 0 : StripeService.ToMinorUnits(EffectiveCourseRate(course));
             }
 
             return service.ProAmountCents;
@@ -535,13 +553,16 @@ namespace MdLabScience.Controllers
 
                 // Price from the course object (or the Pro price) in major units.
                 double amountMajor;
+                double discountMajor = 0;
                 string itemName;
                 string currency = new StripeService(_config).Currency;
 
                 if (courseId.HasValue && courseId.Value > 0)
                 {
                     var course = db.CourseTbs.Where(x => x.CourseId == courseId.Value).FirstOrDefault();
-                    amountMajor = course?.SaleRate ?? 0;
+                    var saleRate = course?.SaleRate ?? 0;
+                    amountMajor = EffectiveCourseRate(course);
+                    discountMajor = Math.Round(saleRate - amountMajor, 2, MidpointRounding.AwayFromZero);
                     itemName = course?.CourseName ?? "Course access";
                 }
                 else
@@ -575,7 +596,7 @@ namespace MdLabScience.Controllers
                     PaidAmount = totalMajor,
                     Remarks = reference,
                     Currency = currency,
-                    DiscountAmount = 0,
+                    DiscountAmount = discountMajor,
                     TaxAmount = 0,
                     InvoiceType = "Buy Course"
                 };
