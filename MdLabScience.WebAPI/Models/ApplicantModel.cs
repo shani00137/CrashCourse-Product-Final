@@ -18,6 +18,7 @@ namespace MdLabScience.Models
         public System.DateTime CreatedOn { get; set; }
         public System.DateTime RegistrationDate { get; set; }
         public System.DateTime ExpiryDate { get; set; }
+        public int DurationDays { get; set; }
         public int UserNo { get; set; }
         public string PhotoUrl { get; set; }
         public int ApplyForCountry { get; set; }

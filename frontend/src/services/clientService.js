@@ -79,6 +79,7 @@ function normalizeCourse(course) {
     courseUrl: typeof c.courseUrl === "string" ? c.courseUrl : "",
     coursePhotoUrl: photo,
     saleRate: Number(c.saleRate) || 0,
+    discount: Number(c.discount) || 0,
     isForMobile: c.isForMobile !== false,
     isActive: c.isActive !== false,
     courseDescription: typeof c.courseDescription === "string" ? c.courseDescription : "",
@@ -198,7 +199,8 @@ async function loginClient({ username, password }) {
 
 async function registerClient(input) {
   const now = new Date();
-  const expiryDate = new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000);
+  const durationDays = [30, 45, 60, 90].includes(Number(input.durationDays)) ? Number(input.durationDays) : 30;
+  const expiryDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
   const registrationNo = `WEB-${Date.now().toString().slice(-6)}`;
   const courseArray = input.courseName
     ? [
@@ -226,6 +228,7 @@ async function registerClient(input) {
       createdOn: now.toISOString(),
       registrationDate: now.toISOString(),
       expiryDate: expiryDate.toISOString(),
+      durationDays,
       userNo: 0,
       photoUrl: "",
       applyForCountry: 0,

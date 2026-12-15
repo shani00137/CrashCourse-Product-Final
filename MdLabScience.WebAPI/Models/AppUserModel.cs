@@ -17,5 +17,6 @@ namespace MdLabScience.Models
         public DateTime DateTime { get; set; }
         public string ImageUrl { get; set; }
         public bool? IsAIAllowed { get; set; }
+        public string Source { get; set; }
     }
 }

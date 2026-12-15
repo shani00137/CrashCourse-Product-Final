@@ -305,9 +305,23 @@ namespace MdLabScience.Controllers
                     applicantsTb.Mobile = value.Mobile;
                     applicantsTb.OtherMobile = value.OtherMobile;
                     applicantsTb.Address = value.Address;
-                    applicantsTb.ExpiryDate = value.ExpiryDate;
-                    applicantsTb.IsActive = true;
                     applicantsTb.RegistrationDate = value.RegistrationDate;
+                    var durationDays = value.DurationDays;
+                    if (durationDays == 30 || durationDays == 45 || durationDays == 60 || durationDays == 90)
+                    {
+                        applicantsTb.ExpiryDate = value.RegistrationDate == default
+                            ? DateTime.Now.AddDays(durationDays)
+                            : value.RegistrationDate.AddDays(durationDays);
+                    }
+                    else if (value.ExpiryDate != default)
+                    {
+                        applicantsTb.ExpiryDate = value.ExpiryDate;
+                    }
+                    else
+                    {
+                        applicantsTb.ExpiryDate = (value.RegistrationDate == default ? DateTime.Now : value.RegistrationDate).AddDays(30);
+                    }
+                    applicantsTb.IsActive = true;
                     var pendingStatusId = db.ApplicationStatusTbs
                         .Where(s => s.StatusName == "Pending")
                         .Select(s => (int?)s.ApplicationStatusId)

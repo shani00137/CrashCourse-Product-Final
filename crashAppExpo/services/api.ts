@@ -8,8 +8,17 @@ export interface CourseInfo {
   isActive?: boolean;
   isForMobile?: boolean;
   saleRate?: number;
+  discount?: number;
   courseUrl?: string;
   coursePhotoUrl?: string;
+  courseDescription?: string;
+  courseDuration?: string;
+  courseLevel?: string;
+  instructorName?: string;
+  price30Days?: number;
+  price45Days?: number;
+  price60Days?: number;
+  price90Days?: number;
 }
 
 export interface CourseMaterialInfo {
@@ -423,23 +432,25 @@ export interface RegisterApplicantInput {
   courseName: string;
   countryId: number;
   applyForCountry: number;
+  durationDays?: number;
 }
 
 /**
  * Registers an Applicant via SaveApplicants, then immediately registers the
  * corresponding AppUser (same request time) using the applicant's returned
- * identifiers. Registration is a 5-day trial.
+ * identifiers.
  */
 export async function registerApplicantWithAppUser(input: RegisterApplicantInput): Promise<{
   applicantId: number;
   appUserId: number;
 }> {
   const now = new Date();
-  const expiryDate = new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000); // 5-day trial
+  const durationDays = [30, 45, 60, 90].includes(Number(input.durationDays)) ? Number(input.durationDays) : 30;
+  const expiryDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
   const registrationNo = `TR-${Date.now().toString().slice(-6)}`;
 
-  const applicantBody: ApplicantRequest = {
+  const applicantBody: ApplicantRequest & { durationDays: number } = {
     recordId: 0,
     applicantId: 0,
     registrationNo,
@@ -477,6 +488,7 @@ export async function registerApplicantWithAppUser(input: RegisterApplicantInput
       courseName: input.courseName,
       isActive: true,
     },
+    durationDays,
   };
 
   const applicant = await request<Record<string, unknown>>(

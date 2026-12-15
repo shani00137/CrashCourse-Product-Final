@@ -20,5 +20,9 @@ namespace MdLabScience.DbContext
         public string? CourseDuration { get; set; }
         public string? CourseLevel { get; set; }
         public string? InstructorName { get; set; }
+        public double Price30Days { get; set; }
+        public double Price45Days { get; set; }
+        public double Price60Days { get; set; }
+        public double Price90Days { get; set; }
     }
 }

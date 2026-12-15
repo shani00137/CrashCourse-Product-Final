@@ -14,5 +14,6 @@ namespace MdLabScience.DbContext
         public string? Password { get; set; }
         public string? Token { get; set; }
         public bool? IsAIAllowed { get; set; }
+        public string? Source { get; set; }
     }
 }

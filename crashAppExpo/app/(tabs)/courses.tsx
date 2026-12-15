@@ -187,14 +187,7 @@ export default function CoursesScreen() {
   );
   const courseId = selectedId;
   const isTrial = !!user?.isTrial;
-  const TRIAL_EXERCISE_LIMIT = 2;
-
-  const openLockedExercise = () => {
-    Alert.alert(
-      "Locked in the trial",
-      `Your 5-day trial includes the first ${TRIAL_EXERCISE_LIMIT} exercises. Upgrade to unlock all exercises.`
-    );
-  };
+  const TRIAL_QUESTION_PREVIEW = 10;
 
   // Row lookup: courseId_start_end → totalSeconds
   const readingMap = useMemo(() => {
@@ -205,7 +198,7 @@ export default function CoursesScreen() {
     return map;
   }, [readingTimes]);
 
-  const openExercise = (exercise: ExerciseInfo) => {
+  const openExercise = (exercise: ExerciseInfo, trialLocked: boolean) => {
     router.push({
       pathname: "/exercise",
       params: {
@@ -213,6 +206,7 @@ export default function CoursesScreen() {
         courseName: selectedCourse?.courseName || "Medical Exercise",
         start: String(exercise.startFrom ?? 0),
         end: String(exercise.endFrom ?? 0),
+        trialLocked: trialLocked ? "1" : "0",
       },
     });
   };
@@ -293,8 +287,7 @@ export default function CoursesScreen() {
         <View style={styles.trialBanner}>
           <Ionicons name="sparkles-outline" size={14} color={colors.brown} />
           <Text style={styles.trialBannerText}>
-            5-day trial — the first {TRIAL_EXERCISE_LIMIT} of{" "}
-            {openList?.length} exercises are unlocked.
+            5-day trial — only the first 2 exercises are open (first {TRIAL_QUESTION_PREVIEW} questions each). Other exercises are greyed out; opening them shows blurred questions.
           </Text>
         </View>
       )}
@@ -328,7 +321,8 @@ export default function CoursesScreen() {
             readingMap[
               `${courseId ?? 0}_${exercise.startFrom ?? 0}_${exercise.endFrom ?? 0}`
             ] ?? 0;
-          const locked = isTrial && index >= TRIAL_EXERCISE_LIMIT;
+          const isFirstTwo = index < 2;
+          const locked = isTrial && !isFirstTwo;
           return (
             <TouchableOpacity
               key={exercise.exerciseRecordId}
@@ -337,9 +331,7 @@ export default function CoursesScreen() {
                 locked && styles.exerciseCardLocked,
               ]}
               activeOpacity={0.85}
-              onPress={() =>
-                locked ? openLockedExercise() : openExercise(exercise)
-              }
+              onPress={() => openExercise(exercise, locked)}
             >
               <View
                 style={[
@@ -364,7 +356,7 @@ export default function CoursesScreen() {
                 {locked ? (
                   <View style={styles.lockedBadge}>
                     <Text style={styles.lockedBadgeText}>
-                      Locked · upgrade to unlock
+                      Locked · preview blurred
                     </Text>
                   </View>
                 ) : (
@@ -388,7 +380,7 @@ export default function CoursesScreen() {
               <Ionicons
                 name={locked ? "lock-closed" : "chevron-forward"}
                 size={18}
-                color={locked ? colors.mutedForeground : colors.mutedForeground}
+                color={colors.mutedForeground}
               />
             </TouchableOpacity>
           );
@@ -926,11 +918,12 @@ const makeStyles = ({ colors }: ThemePalette) => StyleSheet.create({
     color: colors.warningText,
   },
   exerciseCardLocked: {
-    opacity: 0.6,
+    opacity: 0.45,
+    backgroundColor: colors.muted,
     borderColor: colors.border,
   },
   exerciseIconBoxLocked: {
-    backgroundColor: colors.muted,
+    backgroundColor: colors.border,
   },
   lockedBadge: {
     alignSelf: "flex-start",

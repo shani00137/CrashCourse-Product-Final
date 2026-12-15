@@ -39,6 +39,7 @@ import {
 } from "@/constants/readingTime";
 
 const optionLabels = ["A", "B", "C", "D", "E", "F", "G", "H"];
+const TRIAL_QUESTION_LIMIT = 10;
 
 interface ExerciseQuestion {
   question: string;
@@ -73,11 +74,12 @@ const PROGRESS_KEY = (courseId: number, start: number, end: number) =>
 export default function ExerciseScreen() {
   const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const { courseId, courseName, start, end } = useLocalSearchParams<{
+  const { courseId, courseName, start, end, trialLocked } = useLocalSearchParams<{
     courseId: string;
     courseName?: string;
     start?: string;
     end?: string;
+    trialLocked?: string;
   }>();
   const course = allCourses.find((c) => c.id === Number(courseId)) || null;
   const { user, addTestResult, logout } = useApp();
@@ -89,6 +91,9 @@ export default function ExerciseScreen() {
   const endN = Number(end || 0);
   const headerColor = course?.color || colors.primary;
   const headerCourseName = courseName || course?.title || "Medical Exercise";
+  const forceTrialLockAll = isTrial && trialLocked === "1";
+  const isQuestionLocked = (index: number) =>
+    isTrial && (forceTrialLockAll || index >= TRIAL_QUESTION_LIMIT);
 
   // ── Anti-cheating watchdog ───────────────────────────────────────────────
   const [violation, setViolation] = useState(false);
@@ -122,6 +127,7 @@ export default function ExerciseScreen() {
   const [aiOpen, setAiOpen] = useState(false);
   const [readSeconds, setReadSeconds] = useState(0);
   const [readLoaded, setReadLoaded] = useState(false);
+  const [showPaywall, setShowPaywall] = useState(false);
 
   // ── Load question count on mount ─────────────────────────────────────────
   useEffect(() => {
@@ -233,6 +239,7 @@ export default function ExerciseScreen() {
       setChecked(false);
       setFinished(false);
       setPhase("exercise");
+      if (forceTrialLockAll) setShowPaywall(true);
     } catch (e) {
       setLoadError(
         e instanceof Error ? e.message : "Unable to load questions."
@@ -258,15 +265,19 @@ export default function ExerciseScreen() {
       const restoredAnswers: (number | null)[] = qs.map(
         (_, i) => saved.answers[i] ?? null
       );
-      const restoreIdx = Math.min(Math.max(saved.current, 0), qs.length - 1);
+      const maxIdx = isTrial && !forceTrialLockAll
+        ? Math.min(qs.length, TRIAL_QUESTION_LIMIT) - 1
+        : qs.length - 1;
+      const restoreIdx = Math.min(Math.max(saved.current, 0), Math.max(maxIdx, 0));
 
       setQuestions(qs);
       setAnswers(restoredAnswers);
       setCurrent(restoreIdx);
-      setSelected(restoredAnswers[restoreIdx] ?? null);
-      setChecked(saved.checked && restoredAnswers[restoreIdx] !== null);
+      setSelected(forceTrialLockAll ? null : (restoredAnswers[restoreIdx] ?? null));
+      setChecked(forceTrialLockAll ? false : (saved.checked && restoredAnswers[restoreIdx] !== null));
       setFinished(saved.finished);
       setPhase("exercise");
+      if (forceTrialLockAll) setShowPaywall(true);
     },
     [cId, startN, endN]
   );
@@ -326,6 +337,18 @@ export default function ExerciseScreen() {
   };
 
   const handleNext = () => {
+    if (isTrial && forceTrialLockAll) {
+      if (current + 1 >= totalQ) return;
+      const nextIdx = current + 1;
+      setCurrent(nextIdx);
+      setSelected(null);
+      setChecked(false);
+      return;
+    }
+    if (isTrial && current + 1 >= TRIAL_QUESTION_LIMIT && current + 1 < totalQ) {
+      setShowPaywall(true);
+      return;
+    }
     if (current + 1 >= totalQ) {
       setFinished(true);
       return;
@@ -338,6 +361,7 @@ export default function ExerciseScreen() {
 
   const jumpTo = (i: number) => {
     if (i === current) return;
+    if (isTrial && !forceTrialLockAll && i >= TRIAL_QUESTION_LIMIT) return;
     setCurrent(i);
     setSelected(answers[i] ?? null);
     setChecked(answers[i] !== null && answers[i] !== undefined);
@@ -636,6 +660,7 @@ const pct = Math.round((score / totalQ) * 100);
             const answered = answers[i] !== null && answers[i] !== undefined;
             const isRight = answered && answers[i] === questions[i].correct;
             const isCurrent = i === current;
+            const locked = isQuestionLocked(i);
             return (
               <TouchableOpacity
                 key={i}
@@ -647,6 +672,7 @@ const pct = Math.round((score / totalQ) * 100);
                       : styles.sweepChipWrong
                     : styles.sweepChipTodo,
                   isCurrent && styles.sweepChipCurrent,
+                  locked && styles.sweepChipLocked,
                 ]}
                 onPress={() => jumpTo(i)}
                 activeOpacity={0.8}
@@ -660,10 +686,19 @@ const pct = Math.round((score / totalQ) * 100);
                         : styles.sweepChipTextWrong
                       : styles.sweepChipTextTodo,
                     isCurrent && styles.sweepChipTextCurrent,
+                    locked && styles.sweepChipTextLocked,
                   ]}
                 >
                   {i + 1}
                 </Text>
+                {locked && (
+                  <Ionicons
+                    name="lock-closed"
+                    size={8}
+                    color={colors.mutedForeground}
+                    style={styles.sweepLockIcon}
+                  />
+                )}
               </TouchableOpacity>
             );
           })}
@@ -687,11 +722,12 @@ const pct = Math.round((score / totalQ) * 100);
       />
 
       {/* Question body */}
-      <ScrollView
-        style={styles.flex}
-        contentContainerStyle={styles.questionContent}
-        showsVerticalScrollIndicator={false}
-      >
+      <View style={styles.questionBodyWrap}>
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={styles.questionContent}
+          showsVerticalScrollIndicator={false}
+        >
         {/* Question card */}
         <View style={styles.questionCard}>
           <View style={styles.questionLabelRow}>
@@ -855,11 +891,80 @@ const pct = Math.round((score / totalQ) * 100);
             />
           </View>
         )}
-      </ScrollView>
+        </ScrollView>
+
+        {isTrial && (showPaywall || forceTrialLockAll) && (
+          <View style={styles.blurOverlay} pointerEvents="auto">
+            <View style={styles.blurFakeContent}>
+              <View style={styles.blurFakeLineLong} />
+              <View style={styles.blurFakeLineMid} />
+              <View style={styles.blurFakeLineShort} />
+              <View style={styles.blurFakeOption} />
+              <View style={styles.blurFakeOption} />
+              <View style={styles.blurFakeOption} />
+              <View style={styles.blurFakeOption} />
+            </View>
+            <View style={styles.blurSheet}>
+              <View style={styles.blurIconWrap}>
+                <Ionicons name="lock-closed" size={28} color={colors.white} />
+              </View>
+              <Text style={styles.blurTitle}>Pro questions are locked</Text>
+              <Text style={styles.blurSubtitle}>
+                {forceTrialLockAll
+                  ? "This exercise is locked on the 5-day trial. All questions and options are blurred. Buy Pro to unlock all exercises and questions."
+                  : `You’ve used your ${TRIAL_QUESTION_LIMIT} free trial questions. The remaining ${Math.max(totalQ - TRIAL_QUESTION_LIMIT, 0)} questions and options are blurred. Buy Pro to continue.`}
+              </Text>
+              {!forceTrialLockAll && (
+                <>
+                  <View style={styles.blurProgressTrack}>
+                    <View style={styles.blurProgressFill} />
+                  </View>
+                  <Text style={styles.blurProgressText}>
+                    {TRIAL_QUESTION_LIMIT} of {totalQ} questions unlocked
+                  </Text>
+                </>
+              )}
+              <TouchableOpacity
+                style={styles.blurUpgradeButton}
+                onPress={() => router.push("/upgrade")}
+                activeOpacity={0.9}
+              >
+                <Ionicons name="sparkles" size={16} color={colors.white} />
+                <Text style={styles.blurUpgradeText}>Buy Pro Plan</Text>
+              </TouchableOpacity>
+              {!forceTrialLockAll && (
+                <TouchableOpacity onPress={() => setShowPaywall(false)} activeOpacity={0.8}>
+                  <Text style={styles.blurFootnote}>Back to trial questions</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        )}
+      </View>
 
       {/* Bottom CTA */}
       <View style={styles.bottomBar}>
-        {!checked ? (
+        {forceTrialLockAll ? (
+          <View style={styles.lockedBottomRow}>
+            <TouchableOpacity
+              style={[styles.ctaButton, styles.nextButton, { flex: 1, backgroundColor: colors.borderStrong }]}
+              onPress={handleNext}
+              activeOpacity={0.9}
+              disabled={current + 1 >= totalQ}
+            >
+              <Text style={styles.ctaButtonText}>Next (Locked)</Text>
+              <Ionicons name="chevron-forward" size={20} color={colors.white} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.ctaButton, styles.upgradeCtaButton, { flex: 1.2 }]}
+              onPress={() => router.push("/upgrade")}
+              activeOpacity={0.9}
+            >
+              <Ionicons name="lock-closed" size={18} color={colors.white} />
+              <Text style={styles.ctaButtonText}>Buy Pro</Text>
+            </TouchableOpacity>
+          </View>
+        ) : !checked ? (
           <TouchableOpacity
             style={[
               styles.ctaButton,
@@ -874,6 +979,15 @@ const pct = Math.round((score / totalQ) * 100);
             activeOpacity={0.9}
           >
             <Text style={styles.ctaButtonText}>Check Answer</Text>
+          </TouchableOpacity>
+        ) : isTrial && current + 1 >= Math.min(TRIAL_QUESTION_LIMIT, totalQ) && totalQ > TRIAL_QUESTION_LIMIT ? (
+          <TouchableOpacity
+            style={[styles.ctaButton, styles.upgradeCtaButton]}
+            onPress={() => setShowPaywall(true)}
+            activeOpacity={0.9}
+          >
+            <Ionicons name="lock-closed" size={18} color={colors.white} />
+            <Text style={styles.ctaButtonText}>Unlock remaining questions</Text>
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
@@ -972,9 +1086,23 @@ modalScreen: {
   sweepChipCurrent: {
     borderColor: colors.primary,
   },
+  sweepChipLocked: {
+    backgroundColor: colors.muted,
+    borderColor: colors.border,
+    opacity: 0.55,
+  },
   sweepChipText: {
     fontSize: 12,
     fontWeight: "700",
+  },
+  sweepChipTextLocked: {
+    color: colors.mutedForeground,
+    fontSize: 10,
+  },
+  sweepLockIcon: {
+    position: "absolute",
+    bottom: -2,
+    right: -2,
   },
   sweepChipTextTodo: {
     color: colors.textMuted,
@@ -1164,9 +1292,137 @@ modalScreen: {
     lineHeight: 18,
   },
   // ── Exercise styles ────────────────────────────────────────────────────
+  questionBodyWrap: {
+    flex: 1,
+    position: "relative",
+  },
   questionContent: {
     padding: 20,
     paddingBottom: 100,
+  },
+  blurOverlay: {
+    position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: "rgba(245,241,236,0.88)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+  },
+  blurFakeContent: {
+    position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0,
+    padding: 24,
+    gap: 14,
+    opacity: 0.35,
+  },
+  blurFakeLineLong: {
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: colors.borderStrong,
+    width: "92%",
+    marginTop: 8,
+  },
+  blurFakeLineMid: {
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: colors.borderStrong,
+    width: "78%",
+  },
+  blurFakeLineShort: {
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: colors.borderStrong,
+    width: "55%",
+    marginBottom: 10,
+  },
+  blurFakeOption: {
+    height: 54,
+    borderRadius: radii.md,
+    backgroundColor: colors.border,
+    width: "100%",
+  },
+  blurSheet: {
+    width: "100%",
+    maxWidth: 360,
+    backgroundColor: colors.card,
+    borderRadius: radii.xl,
+    padding: 24,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadows.lg,
+  },
+  blurIconWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
+  },
+  blurTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: colors.foreground,
+    textAlign: "center",
+    marginBottom: 8,
+  },
+  blurSubtitle: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.mutedForeground,
+    textAlign: "center",
+    marginBottom: 16,
+  },
+  blurProgressTrack: {
+    width: "100%",
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.muted,
+    overflow: "hidden",
+    marginBottom: 8,
+  },
+  blurProgressFill: {
+    width: "20%",
+    height: "100%",
+    borderRadius: 4,
+    backgroundColor: colors.primary,
+  },
+  blurProgressText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.textSecondary,
+    marginBottom: 18,
+  },
+  blurUpgradeButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: colors.primary,
+    borderRadius: radii.lg,
+    paddingVertical: 14,
+    paddingHorizontal: 22,
+    width: "100%",
+    ...shadows.md,
+  },
+  blurUpgradeText: {
+    color: colors.white,
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  blurFootnote: {
+    marginTop: 10,
+    fontSize: 11,
+    color: colors.mutedForeground,
+  },
+  upgradeCtaButton: {
+    backgroundColor: colors.primary,
+    gap: 8,
+    ...shadows.md,
+  },
+  lockedBottomRow: {
+    flexDirection: "row",
+    gap: 10,
   },
   questionCard: {
     backgroundColor: colors.card,

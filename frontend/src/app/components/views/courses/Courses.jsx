@@ -57,6 +57,10 @@ function CoursesScreen() {
   const [formDuration, setFormDuration] = useState("");
   const [formLevel, setFormLevel] = useState("");
   const [formInstructor, setFormInstructor] = useState("");
+  const [formPrice30, setFormPrice30] = useState("");
+  const [formPrice45, setFormPrice45] = useState("");
+  const [formPrice60, setFormPrice60] = useState("");
+  const [formPrice90, setFormPrice90] = useState("");
   const [formPhoto, setFormPhoto] = useState(null);
   const [formPhotoPreview, setFormPhotoPreview] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -132,6 +136,10 @@ function CoursesScreen() {
     setFormDuration("");
     setFormLevel("");
     setFormInstructor("");
+    setFormPrice30("");
+    setFormPrice45("");
+    setFormPrice60("");
+    setFormPrice90("");
     setFormPhoto(null);
     updatePhotoPreview(null);
     setFormError(null);
@@ -148,6 +156,10 @@ function CoursesScreen() {
     setFormDuration(c.courseDuration ?? "");
     setFormLevel(c.courseLevel ?? "");
     setFormInstructor(c.instructorName ?? "");
+    setFormPrice30(String(c.price30Days ?? ""));
+    setFormPrice45(String(c.price45Days ?? ""));
+    setFormPrice60(String(c.price60Days ?? ""));
+    setFormPrice90(String(c.price90Days ?? ""));
     setFormPhoto(null);
     updatePhotoPreview(coursePhotoUrl(c.coursePhotourl));
     setFormError(null);
@@ -159,6 +171,10 @@ function CoursesScreen() {
     const name = formName.trim();
     const saleRate = Number(formSaleRate);
     const discount = Number(formDiscount);
+    const price30 = Number(formPrice30);
+    const price45 = Number(formPrice45);
+    const price60 = Number(formPrice60);
+    const price90 = Number(formPrice90);
     if (!code || !name) {
       setFormError("Please enter both Course Code and Course Name.");
       return;
@@ -169,6 +185,10 @@ function CoursesScreen() {
     }
     if (formDiscount.trim() === "" || Number.isNaN(discount) || discount < 0 || discount > 100) {
       setFormError("Please enter a valid Discount percentage between 0 and 100.");
+      return;
+    }
+    if ([price30, price45, price60, price90].some((v) => Number.isNaN(v) || v <= 0)) {
+      setFormError("Please enter valid prices for 30, 45, 60 and 90 days (all required).");
       return;
     }
     setSaving(true);
@@ -184,6 +204,10 @@ function CoursesScreen() {
       fd.append("CourseDuration", formDuration);
       fd.append("CourseLevel", formLevel);
       fd.append("InstructorName", formInstructor);
+      fd.append("Price30Days", String(price30));
+      fd.append("Price45Days", String(price45));
+      fd.append("Price60Days", String(price60));
+      fd.append("Price90Days", String(price90));
       if (formPhoto) fd.append("CoursePhoto", formPhoto);
       if (editing) {
         fd.append("CourseId", String(editing.courseId));
@@ -520,6 +544,20 @@ function CoursesScreen() {
     onChange={(e) => pickPhotoFile(e.target.files?.[0] ?? null)}
     className="h-10 px-2 rounded-lg border border-[rgba(0,0,0,0.12)] bg-white text-sm text-[#1A202C] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-[#FFF0F2] file:text-[#C41E3A] file:text-xs file:font-medium"
   />
+              </div>
+            </div>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[12px] font-semibold text-[#1A202C] uppercase tracking-wide">Duration Prices (Required)</label>
+                <span className="text-[11px] text-[#718096]">Shown to users during registration</span>
+              </div>
+              <div className="grid grid-cols-4 gap-3">
+                {[{label:'30 Days', val:formPrice30, set:setFormPrice30},{label:'45 Days', val:formPrice45, set:setFormPrice45},{label:'60 Days', val:formPrice60, set:setFormPrice60},{label:'90 Days', val:formPrice90, set:setFormPrice90}].map((d)=> (
+                  <div key={d.label} className="flex flex-col gap-1">
+                    <label className="text-[11px] font-semibold text-[#718096]">{d.label}</label>
+                    <input type="number" min="1" step="0.01" placeholder="Price" value={d.val} onChange={(e)=>d.set(e.target.value)} className="h-10 px-3 rounded-lg border border-[rgba(0,0,0,0.12)] bg-white text-sm text-[#1A202C] placeholder-[#A0AEC0] focus:outline-none focus:border-[#C41E3A] focus:ring-1 focus:ring-[#C41E3A] transition" />
+                  </div>
+                ))}
               </div>
             </div>
             <div className="flex items-center justify-between gap-4">

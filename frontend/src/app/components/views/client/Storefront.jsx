@@ -761,10 +761,17 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered }) {
     password: "",
     confirmPassword: ""
   });
+  const [durationDays, setDurationDays] = useState(30);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const primaryCourse = cart[0];
+  const durationOptions = [
+    { days: 30, price: Number(primaryCourse?.price30Days || 0) },
+    { days: 45, price: Number(primaryCourse?.price45Days || 0) },
+    { days: 60, price: Number(primaryCourse?.price60Days || 0) },
+    { days: 90, price: Number(primaryCourse?.price90Days || 0) }
+  ];
 
   const update = (key, value) => setForm(current => ({ ...current, [key]: value }));
 
@@ -780,6 +787,7 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered }) {
     if (form.userName.trim().length < 4) return setError("Username must be at least 4 characters.");
     if (form.password.length < 6) return setError("Password must be at least 6 characters.");
     if (form.password !== form.confirmPassword) return setError("Passwords do not match.");
+    if (![30,45,60,90].includes(Number(durationDays))) return setError("Please select a duration.");
 
     setLoading(true);
     try {
@@ -795,7 +803,8 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered }) {
         countryId: Number(form.countryId),
         courseId: primaryCourse.courseId,
         courseName: primaryCourse.courseName,
-        courseCode: primaryCourse.courseCode
+        courseCode: primaryCourse.courseCode,
+        durationDays
       });
       onRegistered(session);
     } catch (e) {
@@ -836,6 +845,34 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered }) {
       <Field label="Address" icon={MapPin}>
         <textarea className={`${inputClass} h-24 resize-none py-3`} value={form.address} onChange={e => update("address", e.target.value)} placeholder="Street, city, country" autoComplete="street-address" />
       </Field>
+
+      <div className="space-y-3">
+        <div className="flex items-center gap-3 border-t border-slate-100 pt-5">
+          <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Course duration</span>
+          <span className="h-px flex-1 bg-slate-100" />
+        </div>
+        <p className="text-xs text-slate-500">Choose your access duration for <span className="font-semibold text-slate-700">{primaryCourse?.courseName || "this course"}</span>.</p>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {durationOptions.map((opt) => {
+            const selected = Number(durationDays) === opt.days;
+            return (
+              <button
+                key={opt.days}
+                type="button"
+                onClick={() => setDurationDays(opt.days)}
+                className={`rounded-2xl border p-3 text-left transition ${selected ? "border-[#C41E3A] bg-[#FFF5F6] shadow-sm ring-1 ring-[#C41E3A]/20" : "border-slate-200 bg-white hover:border-slate-300"}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-sm font-bold ${selected ? "text-[#C41E3A]" : "text-slate-900"}`}>{opt.days} Days</span>
+                  {selected ? <CheckCircle2 size={15} className="text-[#C41E3A]" /> : <span className="h-[15px] w-[15px] rounded-full border border-slate-300" />}
+                </div>
+                <div className="mt-2 text-lg font-extrabold tracking-tight text-slate-900">{formatPrice(opt.price)}</div>
+                <div className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{opt.price > 0 ? "Course price" : "Set by admin"}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <div className="space-y-4">
         <div className="flex items-center gap-3 border-t border-slate-100 pt-5">

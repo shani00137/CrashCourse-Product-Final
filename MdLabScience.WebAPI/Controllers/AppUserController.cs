@@ -59,7 +59,8 @@ namespace MdLabScience.Controllers
                                 Email = d.Email,
                                 Address = d.Address,
                                 RegistrationNo = d.RegistrationNo,
-                                IsAIAllowed = c.IsAIAllowed
+                                IsAIAllowed = c.IsAIAllowed,
+                                Source = c.Source
                             };
 
                 string searchTerm = filter.SearchTerm ?? "";
@@ -174,6 +175,7 @@ namespace MdLabScience.Controllers
                 appUserTb.Password = Encrption.Encrypt(value.Password);
                 appUserTb.Status = true;
                 appUserTb.IsAIAllowed = value.IsAIAllowed ?? true;
+                appUserTb.Source = IsAdmin ? "Staff" : "Self";
                 appUserTb.CreateOn = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Pakistan_Standard_Time);
                 db.AppUserTbs.Add(appUserTb);
                 db.SaveChanges();
@@ -302,6 +304,7 @@ namespace MdLabScience.Controllers
                     courseName = courseName ?? "",
                     status = appUser.Status,
                     deviceId = appUser.DeviceId ?? "",
+                    source = appUser.Source ?? "",
                     registrationDate = applicant != null ? applicant.RegistrationDate : (DateTime?)null,
                     expiryDate = applicant != null ? applicant.ExpiryDate : (DateTime?)null,
                     isActive = applicant != null ? applicant.IsActive : (bool?)null

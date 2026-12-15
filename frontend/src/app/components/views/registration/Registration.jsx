@@ -15,6 +15,7 @@ import { useServices } from "../../../../hooks/useLookups";
 import { ServiceMultiSelect } from "../../shared/LookupSelect";
 function RegistrationScreen({ applicant, onDone }) {
   const isEdit = !!applicant;
+  const selectedCourse = courses.find((c) => c.courseId === courseId);
   const { services } = useServices();
   const [fullName, setFullName] = useState(applicant ? `${applicant.firstName} ${applicant.lastName}`.trim() : "");
   const [mobile, setMobile] = useState(applicant?.mobile ?? "");
@@ -25,7 +26,7 @@ function RegistrationScreen({ applicant, onDone }) {
   const [courseId, setCourseId] = useState(applicant?.courseMD?.courseId ?? 0);
   const [serviceIds, setServiceIds] = useState([]);
   const [registrationDate, setRegistrationDate] = useState(applicant?.registrationDate?.slice(0, 10) ?? "");
-  const [expiryDate, setExpiryDate] = useState(applicant?.expiryDate?.slice(0, 10) ?? "");
+  const [durationDays, setDurationDays] = useState(30);
   const [photo, setPhoto] = useState(null);
   const [countries, setCountries] = useState([]);
   const [courses, setCourses] = useState([]);
@@ -71,12 +72,13 @@ function RegistrationScreen({ applicant, onDone }) {
       setError("Please select a course.");
       return;
     }
-    if (!expiryDate) {
-      setError("Please select an expiry date.");
+    if (![30,45,60,90].includes(Number(durationDays))) {
+      setError("Please select a duration (30/45/60/90 days).");
       return;
     }
     const regDate = registrationDate ? new Date(registrationDate) : /* @__PURE__ */ new Date();
-    const expiry = new Date(expiryDate);
+    const expiry = new Date(regDate);
+    expiry.setDate(expiry.getDate() + Number(durationDays));
     const serviceNames = serviceIds
       .map((id) => services.find((s) => s.serviceId === id)?.serviceName)
       .filter(Boolean)
@@ -93,6 +95,7 @@ function RegistrationScreen({ applicant, onDone }) {
       photoUrl: photo,
       registrationDate: regDate.toISOString(),
       expiryDate: expiry.toISOString(),
+      durationDays: Number(durationDays),
       isActive: applicant?.isActive ?? true,
       countryId,
       courseId,
@@ -115,7 +118,7 @@ function RegistrationScreen({ applicant, onDone }) {
           setCourseId(0);
           setServiceIds([]);
           setRegistrationDate("");
-          setExpiryDate("");
+          setDurationDays(30);
           setPhoto(null);
         } else {
           onDone();
@@ -184,8 +187,21 @@ function RegistrationScreen({ applicant, onDone }) {
               <input type="date" value={registrationDate} onChange={(e) => setRegistrationDate(e.target.value)} className={fieldCls} />
             </div>
             <div className="flex flex-col gap-1">
-              <label className={labelCls}>Expiry Date <span className="text-[#C41E3A]">*</span></label>
-              <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={fieldCls} />
+              <label className={labelCls}>Duration <span className="text-[#C41E3A]">*</span></label>
+              <div className="grid grid-cols-4 gap-2">
+                {[30,45,60,90].map((d) => {
+                  const active = Number(durationDays) === d;
+                  const c = courses.find((x) => x.courseId === courseId);
+                  const price = d===30?c?.price30Days:d===45?c?.price45Days:d===60?c?.price60Days:c?.price90Days;
+                  return (
+                    <button key={d} type="button" onClick={()=>setDurationDays(d)} className={`rounded-lg border px-2 py-2 text-left transition ${active ? 'border-[#C41E3A] bg-[#FFF5F6] ring-1 ring-[#C41E3A]/20' : 'border-[rgba(0,0,0,0.12)] bg-white hover:border-gray-300'}`}>
+                      <div className={`text-sm font-semibold ${active ? 'text-[#C41E3A]' : 'text-[#1A202C]'}`}>{d} Days</div>
+                      <div className="text-[11px] text-[#718096] mt-0.5">{price ? Number(price).toFixed(2) : 'Price N/A'}</div>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-[11px] text-[#718096]">Expiry will be set automatically from registration date + duration.</span>
             </div>
             <div className="flex flex-col gap-1">
               <label className={labelCls}>Applicant Photo</label>

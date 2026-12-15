@@ -692,7 +692,7 @@ export function MobileUsersScreen() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[rgba(0,0,0,0.06)] bg-[#F7FAFC]">
-                {["Name", "Username", "Registration No.", "Course", "Plan", "Device", "Status", "AI Access", "Last Login", "Details"].map(h => (
+                {["Name", "Username", "Registration No.", "Source", "Course", "Plan", "Device", "Status", "AI Access", "Last Login", "Details"].map(h => (
                   <th key={h} className="text-left px-4 py-3 text-[11px] font-semibold text-[#718096] uppercase tracking-wide">{h}</th>
                 ))}
               </tr>
@@ -715,6 +715,11 @@ export function MobileUsersScreen() {
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-[#718096]">{u.userName || "—"}</td>
                   <td className="px-4 py-3 text-xs text-[#718096]">{u.registrationNo || "—"}</td>
+                  <td className="px-4 py-3">
+                    <span className={`inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full ${u.source === "Staff" ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"}`}>
+                      {u.source || "Self"}
+                    </span>
+                  </td>
                   <td className="px-4 py-3 text-[#718096] max-w-52 truncate">{u.course || "—"}</td>
                   <td className="px-4 py-3">
                     <PlanBadge plan={planOf(planMap[u.appUserId])} pending={!(u.appUserId in planMap)} />
@@ -797,6 +802,7 @@ export function MobileUsersScreen() {
                 <h3 className="text-[11px] font-semibold text-[#718096] uppercase tracking-wide">Basic information</h3>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-[rgba(0,0,0,0.07)] bg-[#F7FAFC] p-4">
                   <InfoItem label="Registration No" value={paneUser.registrationNo} />
+                  <InfoItem label="Source" value={paneUser.source || "Self"} />
                   <div className="flex flex-col gap-1">
                     <span className="text-[10px] font-semibold text-[#A0AEC0] uppercase tracking-wide">Plan</span>
                     <div><PlanBadge plan={planOf(planMap[paneUser.appUserId])} pending={!(paneUser.appUserId in planMap)} /></div>

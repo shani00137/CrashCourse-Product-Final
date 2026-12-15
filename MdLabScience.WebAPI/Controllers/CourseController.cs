@@ -55,7 +55,11 @@ namespace MdLabScience.Controllers
                                  CourseDescription = c.CourseDescription,
                                  CourseDuration = c.CourseDuration,
                                  CourseLevel = c.CourseLevel,
-                                 InstructorName = c.InstructorName
+                                 InstructorName = c.InstructorName,
+                                 Price30Days = c.Price30Days,
+                                 Price45Days = c.Price45Days,
+                                 Price60Days = c.Price60Days,
+                                 Price90Days = c.Price90Days
                              }).OrderByDescending(x => x.CourseId).ToList();
 
                 var pagedData = Query
@@ -110,7 +114,11 @@ namespace MdLabScience.Controllers
                         CourseDescription = x.CourseDescription,
                         CourseDuration = x.CourseDuration,
                         CourseLevel = x.CourseLevel,
-                        InstructorName = x.InstructorName
+                        InstructorName = x.InstructorName,
+                        Price30Days = x.Price30Days,
+                        Price45Days = x.Price45Days,
+                        Price60Days = x.Price60Days,
+                        Price90Days = x.Price90Days
                     })
                     .ToList();
                 return Ok(Query.Select(WithPublicPath).ToList());
@@ -134,6 +142,14 @@ namespace MdLabScience.Controllers
                 value.CourseDuration = Request.Form["CourseDuration"];
                 value.CourseLevel = Request.Form["CourseLevel"];
                 value.InstructorName = Request.Form["InstructorName"];
+                value.Price30Days = ParseDouble(Request.Form["Price30Days"]);
+                value.Price45Days = ParseDouble(Request.Form["Price45Days"]);
+                value.Price60Days = ParseDouble(Request.Form["Price60Days"]);
+                value.Price90Days = ParseDouble(Request.Form["Price90Days"]);
+                if (value.Price30Days <= 0 || value.Price45Days <= 0 || value.Price60Days <= 0 || value.Price90Days <= 0)
+                {
+                    return BadRequest(new { succeeded = false, message = "Please enter valid prices for 30, 45, 60 and 90 days." });
+                }
 
                 var CheckPresence = db.CourseTbs.Where(x => x.CourseCode == value.CourseCode).Any();
                 if (CheckPresence == false)
@@ -185,6 +201,10 @@ namespace MdLabScience.Controllers
                     courseTb.CourseDuration = value.CourseDuration;
                     courseTb.CourseLevel = value.CourseLevel;
                     courseTb.InstructorName = value.InstructorName;
+                    courseTb.Price30Days = value.Price30Days;
+                    courseTb.Price45Days = value.Price45Days;
+                    courseTb.Price60Days = value.Price60Days;
+                    courseTb.Price90Days = value.Price90Days;
                     courseTb.IsActive = true;
                     db.CourseTbs.Add(courseTb);
                     db.SaveChanges();
@@ -491,6 +511,14 @@ namespace MdLabScience.Controllers
                 value.CourseDuration = Request.Form["CourseDuration"];
                 value.CourseLevel = Request.Form["CourseLevel"];
                 value.InstructorName = Request.Form["InstructorName"];
+                value.Price30Days = ParseDouble(Request.Form["Price30Days"]);
+                value.Price45Days = ParseDouble(Request.Form["Price45Days"]);
+                value.Price60Days = ParseDouble(Request.Form["Price60Days"]);
+                value.Price90Days = ParseDouble(Request.Form["Price90Days"]);
+                if (value.Price30Days <= 0 || value.Price45Days <= 0 || value.Price60Days <= 0 || value.Price90Days <= 0)
+                {
+                    return BadRequest(new { succeeded = false, message = "Please enter valid prices for 30, 45, 60 and 90 days." });
+                }
 
                 var Query = db.CourseTbs.Where(x => x.CourseId == value.CourseId).FirstOrDefault();
                 if (Query != null)
@@ -551,6 +579,10 @@ namespace MdLabScience.Controllers
                     Query.CourseDuration = value.CourseDuration;
                     Query.CourseLevel = value.CourseLevel;
                     Query.InstructorName = value.InstructorName;
+                    Query.Price30Days = value.Price30Days;
+                    Query.Price45Days = value.Price45Days;
+                    Query.Price60Days = value.Price60Days;
+                    Query.Price90Days = value.Price90Days;
                     db.SaveChanges();
                     ResponseMessage = "Update Succesfuly";
                 }

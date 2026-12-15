@@ -49,6 +49,7 @@ export default function RegisterScreen() {
   // Trial vs Pro choice. Pro sends the user to the payment screen after the
   // account is created; Trial goes straight to the dashboard.
   const [plan, setPlan] = useState<"trial" | "pro">("trial");
+  const [durationDays, setDurationDays] = useState<30 | 45 | 60 | 90>(30);
 
   const [courses, setCourses] = useState<CourseInfo[]>([]);
   const [coursesLoading, setCoursesLoading] = useState(true);
@@ -158,6 +159,10 @@ const filteredCourses = courses.filter((c) => {
       setError(validationError);
       return;
     }
+    if (![30,45,60,90].includes(durationDays)) {
+      setError("Please select a duration.");
+      return;
+    }
     setError("");
     setLoading(true);
     try {
@@ -174,6 +179,7 @@ const filteredCourses = courses.filter((c) => {
         courseName,
         countryId: countryId as number,
         applyForCountry: 0,
+        durationDays,
       });
 
       let token = "";
@@ -226,6 +232,14 @@ const filteredCourses = courses.filter((c) => {
       setLoading(false);
     }
   };
+
+  const selectedCourse = courses.find((c) => c.courseId === courseId) || null;
+  const durationOptions: { days: 30 | 45 | 60 | 90; price: number }[] = [
+    { days: 30, price: Number(selectedCourse?.price30Days || 0) },
+    { days: 45, price: Number(selectedCourse?.price45Days || 0) },
+    { days: 60, price: Number(selectedCourse?.price60Days || 0) },
+    { days: 90, price: Number(selectedCourse?.price90Days || 0) },
+  ];
 
   const selectCourse = (id: number, name: string) => {
     setCourseId(id);
@@ -595,6 +609,33 @@ const filteredCourses = courses.filter((c) => {
             </View>
           </Modal>
 
+          <Text style={[styles.formSectionTitle, styles.sectionSpacing]}>
+            Choose Duration
+          </Text>
+          <Text style={styles.durationHint}>
+            Select access duration for {courseName || "your selected course"}. Prices are set by the course.
+          </Text>
+          <View style={styles.durationGrid}>
+            {durationOptions.map((opt) => {
+              const selected = durationDays === opt.days;
+              return (
+                <TouchableOpacity
+                  key={opt.days}
+                  style={[styles.durationCard, selected && styles.durationCardSelected]}
+                  onPress={() => setDurationDays(opt.days)}
+                  activeOpacity={0.9}
+                >
+                  <View style={styles.durationCardTop}>
+                    <Text style={[styles.durationDays, selected && styles.durationDaysSelected]}>{opt.days} Days</Text>
+                    {selected ? <Ionicons name="checkmark-circle" size={18} color={colors.primary} /> : <View style={styles.durationDot} />}
+                  </View>
+                  <Text style={styles.durationPrice}>{opt.price > 0 ? `$${opt.price.toFixed(2)}` : "—"}</Text>
+                  <Text style={styles.durationSub}>{opt.price > 0 ? "Course price" : "Set by admin"}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
           {/* Plan selection */}
           <Text style={[styles.formSectionTitle, styles.sectionSpacing]}>
             Choose Your Plan
@@ -830,6 +871,24 @@ const makeStyles = ({ colors }: ThemePalette) => StyleSheet.create({
     color: colors.redDeepText,
     fontSize: 12,
   },
+  durationHint: { fontSize: 12, color: colors.mutedForeground, marginTop: -8, marginBottom: 12 },
+  durationGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  durationCard: {
+    width: "48%",
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    padding: 14,
+    ...shadows.sm,
+  },
+  durationCardSelected: { borderColor: colors.primary, backgroundColor: colors.redLight },
+  durationCardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
+  durationDays: { fontSize: 14, fontWeight: "700", color: colors.foreground },
+  durationDaysSelected: { color: colors.primary },
+  durationDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: colors.borderStrong },
+  durationPrice: { fontSize: 20, fontWeight: "800", color: colors.foreground },
+  durationSub: { fontSize: 10, fontWeight: "600", color: colors.mutedForeground, marginTop: 4, textTransform: "uppercase" },
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.45)",
