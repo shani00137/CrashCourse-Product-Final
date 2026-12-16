@@ -58,7 +58,10 @@ const inputClass =
 const PLAY_STORE_URL =
   "https://play.google.com/store/apps/details?id=com.onlinecrashcourse.app&pcampaignid=web_share";
 
-const WHATSAPP_NUMBER = String(import.meta.env.VITE_WHATSAPP_NUMBER || "").replace(/\D/g, "");
+// Falls back to the Crash Course WhatsApp line so the button always shows;
+// override per environment with VITE_WHATSAPP_NUMBER (digits only, with country code).
+const WHATSAPP_NUMBER =
+  String(import.meta.env.VITE_WHATSAPP_NUMBER || "").replace(/\D/g, "") || "923439506618";
 const WHATSAPP_MESSAGE =
   import.meta.env.VITE_WHATSAPP_MESSAGE ||
   "Hi Crash Course! I'd like to know more about your courses.";
@@ -81,7 +84,7 @@ function WhatsAppFloatButton() {
       target="_blank"
       rel="noreferrer"
       aria-label="Chat with us on WhatsApp"
-      className="group fixed bottom-6 right-6 z-50 hidden h-14 w-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-xl shadow-emerald-900/25 transition hover:scale-105 hover:bg-[#1FA855] md:flex"
+      className="group fixed bottom-5 right-5 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-xl shadow-emerald-900/25 transition hover:scale-105 hover:bg-[#1FA855] sm:bottom-6 sm:right-6"
     >
       <span className="pointer-events-none absolute inset-0 animate-ping rounded-full bg-[#25D366]/40" />
       <WhatsAppLogo className="relative h-7 w-7" />
