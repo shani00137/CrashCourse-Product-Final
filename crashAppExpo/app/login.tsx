@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  Linking,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
@@ -24,6 +25,8 @@ import {
 } from "@/services/api";
 
 const logoSource = require("@/assets/logo/logo.jpg");
+const WHATSAPP_NUMBER = "923439506618";
+const WHATSAPP_URL = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent("Hi Crash Course! I'd like to know more about your courses.")}`;
 
 export default function LoginScreen() {
   const { colors } = useTheme();
@@ -221,6 +224,15 @@ login(
           </Text>
         </View>
       </ScrollView>
+      <TouchableOpacity
+        style={styles.whatsappFab}
+        onPress={() => Linking.openURL(WHATSAPP_URL)}
+        activeOpacity={0.85}
+        accessibilityRole="link"
+        accessibilityLabel="Chat with us on WhatsApp"
+      >
+        <Ionicons name="logo-whatsapp" size={28} color="#FFFFFF" />
+      </TouchableOpacity>
     </KeyboardAvoidingView>
   );
 }
@@ -423,5 +435,22 @@ const makeStyles = ({ colors }: ThemePalette) => StyleSheet.create({
   signupLink: {
     color: colors.primary,
     fontWeight: "600",
+  },
+  whatsappFab: {
+    position: "absolute",
+    right: 20,
+    bottom: 28,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: "#25D366",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 8,
+    zIndex: 50,
   },
 });

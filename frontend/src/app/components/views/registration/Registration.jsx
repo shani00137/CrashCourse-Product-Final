@@ -15,7 +15,6 @@ import { useServices } from "../../../../hooks/useLookups";
 import { ServiceMultiSelect } from "../../shared/LookupSelect";
 function RegistrationScreen({ applicant, onDone }) {
   const isEdit = !!applicant;
-  const selectedCourse = courses.find((c) => c.courseId === courseId);
   const { services } = useServices();
   const [fullName, setFullName] = useState(applicant ? `${applicant.firstName} ${applicant.lastName}`.trim() : "");
   const [mobile, setMobile] = useState(applicant?.mobile ?? "");
@@ -33,6 +32,7 @@ function RegistrationScreen({ applicant, onDone }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const selectedCourse = courses.find((c) => c.courseId === courseId);
   useEffect(() => {
     getCountries().then(setCountries).catch(() => {
     });
