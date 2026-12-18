@@ -13,6 +13,8 @@ export const ENDPOINTS = {
     `/Course/api/Course/GetAllExercise/${courseId}`,
   getCourseMaterials: (courseId: number) =>
     `/Course/api/Course/GetCourseMaterial/${courseId}`,
+  getCourseMaterialPlayUrl: (materialId: number) =>
+    `/Course/api/Course/GetCourseMaterialPdfUrl/${materialId}`,
   getLatestAppVersion: "/Course/api/Course/GetLatestAppVersion",
   getUserDetailById: (appUserId: number) =>
     `/AppUser/api/AppUser/GetDetailOfUserById/${appUserId}`,

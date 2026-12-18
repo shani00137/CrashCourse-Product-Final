@@ -23,12 +23,15 @@ import {
   getAllReadingTime,
   getUserDetailById,
   getCourseMaterials,
+  getCourseMaterialPlaySource,
+  categorizeMaterial,
   coursePdfUrl,
   ApplicantCourse,
   ExerciseInfo,
   ReadingTimeRow,
   UserDetailInfo,
   CourseMaterialInfo,
+  MaterialCategory,
 } from "@/services/api";
 import {
   readingPct,
@@ -66,11 +69,15 @@ export default function CoursesScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  const [pdfSheet, setPdfSheet] = useState(false);
+  const [materialSheet, setMaterialSheet] = useState(false);
   const [pdfCourse, setPdfCourse] = useState<ApplicantCourse | null>(null);
-  const [pdfBooks, setPdfBooks] = useState<CourseMaterialInfo[]>([]);
-  const [pdfLoading, setPdfLoading] = useState(false);
-  const [pdfError, setPdfError] = useState("");
+  const [materials, setMaterials] = useState<
+    { item: CourseMaterialInfo; category: MaterialCategory }[]
+  >([]);
+  const [materialTab, setMaterialTab] = useState<MaterialCategory>("PDF");
+  const [materialLoading, setMaterialLoading] = useState(false);
+  const [materialError, setMaterialError] = useState("");
+  const [mediaBusy, setMediaBusy] = useState(false);
   /** Bumped by pull-to-refresh so the open course's exercises reload too. */
   const [exerciseRefresh, setExerciseRefresh] = useState(0);
   /**
@@ -211,49 +218,54 @@ export default function CoursesScreen() {
     });
   };
 
-  const openPdfPicker = async (course: ApplicantCourse) => {
+  const openMaterialPicker = async (course: ApplicantCourse) => {
     if (isTrial) {
       Alert.alert(
-        "PDF locked",
-        "PDF books are disabled on the 5-day trial. Request the Pro upgrade from Settings to view them."
+        "Materials locked",
+        "Course materials are disabled on the 5-day trial. Request the Pro upgrade from Settings to view them."
       );
       return;
     }
     const cid = course.courseId;
     if (!cid) {
-      Alert.alert("No course", "Register a course first to see its PDF books.");
+      Alert.alert("No course", "Register a course first to see its materials.");
       return;
     }
     setPdfCourse(course);
-    setPdfSheet(true);
-    setPdfLoading(true);
-    setPdfError("");
+    setMaterialSheet(true);
+    setMaterialLoading(true);
+    setMaterialError("");
+    setMaterials([]);
     try {
       const items = await getCourseMaterials(cid);
-      const files = items.filter(
-        (m) => !!coursePdfUrl(m.courseUrl) && /\.pdf$/i.test(m.courseUrl ?? "")
-      );
-      setPdfBooks(files);
-      if (files.length === 0) setPdfError("No PDF books found for this course.");
+      const grouped = items
+        .map((item) => ({ item, category: categorizeMaterial(item) }))
+        .filter((x): x is { item: CourseMaterialInfo; category: MaterialCategory } =>
+          !!x.category
+        );
+      setMaterials(grouped);
+      const has = (c: MaterialCategory) => grouped.some((x) => x.category === c);
+      setMaterialTab(has("PDF") ? "PDF" : has("Video") ? "Video" : "Audio");
+      if (grouped.length === 0) setMaterialError("No materials found for this course.");
     } catch (e) {
-      setPdfError(e instanceof Error ? e.message : "Couldn't load the PDF list.");
+      setMaterialError(e instanceof Error ? e.message : "Couldn't load the materials.");
     } finally {
-      setPdfLoading(false);
+      setMaterialLoading(false);
     }
   };
 
   const openPdf = (item: CourseMaterialInfo) => {
     if (isTrial) {
       Alert.alert(
-        "PDF locked",
-        "PDF books are disabled on the 5-day trial. Request the Pro upgrade from Settings to view them."
+        "Materials locked",
+        "Course materials are disabled on the 5-day trial. Request the Pro upgrade from Settings to view them."
       );
-      setPdfSheet(false);
+      setMaterialSheet(false);
       return;
     }
     const url = coursePdfUrl(item.courseUrl);
     if (!url) return;
-    setPdfSheet(false);
+    setMaterialSheet(false);
     router.push({
       pathname: "/pdf-preview",
       params: {
@@ -264,6 +276,51 @@ export default function CoursesScreen() {
       },
     });
   };
+
+  // Video / Audio: resolve a playable source (preferring the presigned R2 URL)
+  // and hand it to the dedicated full-control media player screens.
+  const openMedia = async (item: CourseMaterialInfo, category: MaterialCategory) => {
+    if (isTrial) {
+      Alert.alert(
+        "Materials locked",
+        "Course materials are disabled on the 5-day trial. Request the Pro upgrade from Settings to view them."
+      );
+      setMaterialSheet(false);
+      return;
+    }
+    setMediaBusy(true);
+    try {
+      const source =
+        (await getCourseMaterialPlaySource(item.courseMaterialId ?? 0)) ?? null;
+      const url = source?.url || coursePdfUrl(item.courseUrl);
+      if (!url) {
+        Alert.alert("Not available", "This material has no playable file yet.");
+        return;
+      }
+      const headers = source?.headers ? JSON.stringify(source.headers) : "";
+      setMaterialSheet(false);
+      router.push({
+        pathname: category === "Video" ? "/video-player" : "/audio-player",
+        params: {
+          url,
+          headers,
+          fileName: item.fileName || item.courseUrl || `${category} material`,
+          courseName: pdfCourse?.courseName || "",
+        },
+      });
+    } catch (e) {
+      Alert.alert(
+        "Couldn't open media",
+        e instanceof Error ? e.message : "Please try again in a moment."
+      );
+    } finally {
+      setMediaBusy(false);
+    }
+  };
+
+  const activeMaterials = materials.filter((m) => m.category === materialTab);
+  const countFor = (c: MaterialCategory) =>
+    materials.filter((m) => m.category === c).length;
 
   /** The exercise list of the course that is open right now, if it is loaded. */
   const openList =
@@ -438,18 +495,18 @@ export default function CoursesScreen() {
           )}
           <TouchableOpacity
             style={[styles.pdfButton, isTrial && styles.pdfButtonLocked]}
-            onPress={() => openPdfPicker(c)}
+            onPress={() => openMaterialPicker(c)}
             activeOpacity={0.85}
           >
             <Ionicons
-              name={isTrial ? "lock-closed" : "document-text-outline"}
+              name={isTrial ? "lock-closed" : "albums-outline"}
               size={20}
               color={isTrial ? colors.mutedForeground : colors.primary}
             />
             <Text
               style={[styles.pdfButtonText, isTrial && styles.pdfButtonTextLocked]}
             >
-              PDF
+              Material
             </Text>
           </TouchableOpacity>
         </Pressable>
@@ -566,61 +623,136 @@ export default function CoursesScreen() {
         </ScrollView>
       )}
 
-      {/* PDF books sheet */}
+      {/* Course materials sheet */}
       <Modal
-        visible={pdfSheet}
+        visible={materialSheet}
         transparent
         animationType="slide"
-        onRequestClose={() => setPdfSheet(false)}
+        onRequestClose={() => setMaterialSheet(false)}
       >
-        <Pressable style={styles.sheetBackdrop} onPress={() => setPdfSheet(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setMaterialSheet(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <View>
-                <Text style={styles.sheetTitle}>PDF Books</Text>
+                <Text style={styles.sheetTitle}>Course Materials</Text>
                 <Text style={styles.sheetSubtitle}>
                   {pdfCourse?.courseName || selectedCourse?.courseName || "Medical course"}
                 </Text>
               </View>
               <TouchableOpacity
                 style={styles.sheetClose}
-                onPress={() => setPdfSheet(false)}
+                onPress={() => setMaterialSheet(false)}
                 activeOpacity={0.8}
               >
                 <Ionicons name="close" size={18} color={colors.mutedForeground} />
               </TouchableOpacity>
             </View>
 
-            {pdfLoading ? (
+            <View style={styles.tabRow}>
+              {(["PDF", "Video", "Audio"] as MaterialCategory[]).map((tab) => {
+                const active = materialTab === tab;
+                return (
+                  <TouchableOpacity
+                    key={tab}
+                    style={[styles.tabChip, active && styles.tabChipActive]}
+                    onPress={() => setMaterialTab(tab)}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons
+                      name={
+                        tab === "PDF"
+                          ? "document-text-outline"
+                          : tab === "Video"
+                            ? "videocam-outline"
+                            : "musical-notes-outline"
+                      }
+                      size={15}
+                      color={active ? colors.white : colors.mutedForeground}
+                    />
+                    <Text
+                      style={[styles.tabChipText, active && styles.tabChipTextActive]}
+                    >
+                      {tab}
+                    </Text>
+                    <Text
+                      style={[styles.tabChipCount, active && styles.tabChipCountActive]}
+                    >
+                      {countFor(tab)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {materialLoading ? (
               <View style={styles.sheetCenter}>
                 <ActivityIndicator color={colors.primary} />
-                <Text style={styles.sheetCenterText}>Loading PDFs…</Text>
+                <Text style={styles.sheetCenterText}>Loading materials…</Text>
               </View>
-            ) : pdfError ? (
+            ) : materialError ? (
               <View style={styles.sheetCenter}>
                 <Ionicons name="cloud-offline-outline" size={32} color={colors.mutedForeground} />
-                <Text style={styles.sheetCenterText}>{pdfError}</Text>
+                <Text style={styles.sheetCenterText}>{materialError}</Text>
+              </View>
+            ) : activeMaterials.length === 0 ? (
+              <View style={styles.sheetCenter}>
+                <Ionicons
+                  name={
+                    materialTab === "PDF"
+                      ? "document-text-outline"
+                      : materialTab === "Video"
+                        ? "videocam-outline"
+                        : "musical-notes-outline"
+                  }
+                  size={30}
+                  color={colors.mutedForeground}
+                />
+                <Text style={styles.sheetCenterText}>
+                  No {materialTab.toLowerCase()} materials yet.
+                </Text>
               </View>
             ) : (
               <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
-                {pdfBooks.map((item) => (
+                {activeMaterials.map(({ item, category }) => (
                   <TouchableOpacity
-                    key={item.courseMaterialId}
+                    key={`${category}-${item.courseMaterialId}`}
                     style={styles.pdfRow}
-                    onPress={() => openPdf(item)}
+                    onPress={() =>
+                      category === "PDF" ? openPdf(item) : openMedia(item, category)
+                    }
                     activeOpacity={0.85}
                   >
                     <View style={styles.pdfRowIcon}>
-                      <Ionicons name="document-text" size={18} color={colors.primary} />
+                      <Ionicons
+                        name={
+                          category === "PDF"
+                            ? "document-text"
+                            : category === "Video"
+                              ? "play-circle"
+                              : "musical-notes"
+                        }
+                        size={18}
+                        color={colors.primary}
+                      />
                     </View>
                     <Text style={styles.pdfRowName} numberOfLines={2}>
-                      {item.fileName || "PDF file"}
+                      {item.fileName || `${category} file`}
                     </Text>
-                    <Ionicons name="open-outline" size={16} color={colors.mutedForeground} />
+                    <Ionicons
+                      name={category === "PDF" ? "open-outline" : "play"}
+                      size={category === "PDF" ? 16 : 20}
+                      color={colors.mutedForeground}
+                    />
                   </TouchableOpacity>
                 ))}
               </ScrollView>
+            )}
+            {mediaBusy && (
+              <View style={styles.busyOverlay}>
+                <ActivityIndicator color={colors.primary} size="large" />
+                <Text style={styles.busyText}>Opening…</Text>
+              </View>
             )}
           </Pressable>
         </Pressable>
@@ -877,6 +1009,60 @@ const makeStyles = ({ colors }: ThemePalette) => StyleSheet.create({
     flex: 1,
     fontSize: 13,
     fontWeight: "600",
+    color: colors.foreground,
+  },
+  tabRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 14,
+  },
+  tabChip: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.subtleBg,
+  },
+  tabChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  tabChipText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: colors.foreground,
+  },
+  tabChipTextActive: {
+    color: colors.white,
+  },
+  tabChipCount: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: colors.mutedForeground,
+  },
+  tabChipCountActive: {
+    color: colors.white,
+  },
+  busyOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    backgroundColor: colors.background,
+    borderRadius: 24,
+  },
+  busyText: {
+    fontSize: 13,
+    fontWeight: "700",
     color: colors.foreground,
   },
   sectionRow: {

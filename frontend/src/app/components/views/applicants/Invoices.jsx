@@ -1417,6 +1417,7 @@ export function InvoiceScreen({ applicant }) {
                 <option value="">Select invoice type</option>
                 <option value="Buy Course">Buy Course</option>
                 <option value="For Procedure">For Procedure</option>
+                 <option value="For Both">For Both</option>
               </select>
               {formErrors.invoiceType && <p className="text-xs text-red-600">{formErrors.invoiceType}</p>}
             </div>

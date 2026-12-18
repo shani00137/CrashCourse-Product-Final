@@ -38,15 +38,26 @@ function courseDiscount(item) {
   return Math.min(discount, 100);
 }
 
-function effectiveRate(item) {
-  const rate = Number(item?.saleRate) || 0;
+function priceForDuration(item, durationDays) {
+  const days = Number(durationDays);
+  const byDuration =
+    days === 30 ? Number(item?.price30Days) :
+    days === 45 ? Number(item?.price45Days) :
+    days === 60 ? Number(item?.price60Days) :
+    days === 90 ? Number(item?.price90Days) : 0;
+  // Fall back to the course's sale rate when a duration price isn't configured.
+  return byDuration > 0 ? byDuration : (Number(item?.saleRate) || 0);
+}
+
+function effectiveRate(item, durationDays) {
+  const rate = durationDays ? priceForDuration(item, durationDays) : (Number(item?.saleRate) || 0);
   const discount = courseDiscount(item);
   if (discount <= 0) return rate;
   return Math.round(rate * (1 - discount / 100) * 100) / 100;
 }
 
-function cartTotal(items) {
-  return items.reduce((total, item) => total + effectiveRate(item), 0);
+function cartTotal(items, durationDays) {
+  return items.reduce((total, item) => total + effectiveRate(item, durationDays), 0);
 }
 
 function formatPrice(value) {
@@ -66,6 +77,7 @@ export {
   effectiveRate,
   formatPrice,
   getCart,
+  priceForDuration,
   removeFromCart,
   saveCart
 };

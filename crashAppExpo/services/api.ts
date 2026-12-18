@@ -331,6 +331,65 @@ export async function getCourseMaterials(courseId: number): Promise<CourseMateri
     .filter((m) => m.courseMaterialId > 0);
 }
 
+export type MaterialCategory = "PDF" | "Video" | "Audio";
+
+const VIDEO_EXT = /\.(mp4|mov|mkv|webm|m4v|avi|3gp|flv|wmv)(?:[?#]|$)/i;
+const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|opus|flac|amr)(?:[?#]|$)/i;
+const PDF_EXT = /\.pdf(?:[?#]|$)/i;
+
+/**
+ * Buckets a course material into PDF / Video / Audio. The admin-set
+ * `materialType` is authoritative; the file extension is only a fallback so
+ * older rows (or links without a stored type) still land in the right list.
+ * "Text", "MCQS" and anything without a playable file return null.
+ */
+export function categorizeMaterial(m: CourseMaterialInfo): MaterialCategory | null {
+  const type = (m.materialType || "").trim().toLowerCase();
+  if (type === "pdf") return "PDF";
+  if (type === "video") return "Video";
+  if (type === "audio") return "Audio";
+  if (type === "text" || type === "mcqs") return null;
+  // No usable type: fall back to the file extension on the URL path.
+  const path = (m.courseUrl || "").split(/[?#]/)[0];
+  if (VIDEO_EXT.test(path)) return "Video";
+  if (AUDIO_EXT.test(path)) return "Audio";
+  if (PDF_EXT.test(path)) return "PDF";
+  return null;
+}
+
+export interface CourseMaterialSource {
+  /** Absolute URL the native player can request. */
+  url: string;
+  /** Optional headers (auth) to send with the request, for the stream fallback. */
+  headers?: Record<string, string>;
+}
+
+/**
+ * Resolves a playable source for a course material (video or audio). Prefers
+ * the short-lived presigned R2 URL, which needs no auth header — the native
+ * media players can fetch it directly. When presigning is unavailable the
+ * backend hands back its authenticated stream path, so we re-prefix it with the
+ * API origin and attach the bearer token the players will send.
+ */
+export async function getCourseMaterialPlaySource(
+  materialId: number
+): Promise<CourseMaterialSource | null> {
+  if (!materialId) return null;
+  const data = await get<unknown>(ENDPOINTS.getCourseMaterialPlayUrl(materialId));
+  const r = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const downloadUrl = typeof r.downloadUrl === "string" ? r.downloadUrl.trim() : "";
+  if (!downloadUrl) return null;
+  if (r.direct === true) return { url: downloadUrl };
+  const origin = API_BASE_URL.replace(/\/api\/?$/, "");
+  const url = /^https?:\/\//i.test(downloadUrl)
+    ? downloadUrl
+    : `${origin}${downloadUrl.startsWith("/") ? "" : "/"}${downloadUrl}`;
+  return {
+    url,
+    headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+  };
+}
+
 export interface CountryInfo {
   countryId: number;
   coutryName: string;
@@ -795,6 +854,8 @@ export interface StripeIntentionInput {
   courseId?: number;
   /** Optional: include the AI Assistant add-on in this payment. */
   includeAIAssistant?: boolean;
+  /** Optional: access duration (30/45/60/90 days) for a course purchase. */
+  durationDays?: number;
 }
 
 export interface StripeIntentionResult {
@@ -845,6 +906,8 @@ export interface StripeConfirmInput {
   courseId?: number;
   /** Set when the AI Assistant add-on was part of this payment. */
   includeAIAssistant?: boolean;
+  /** Optional: access duration (30/45/60/90 days) for a course purchase. */
+  durationDays?: number;
 }
 
 export interface StripeConfirmResult {

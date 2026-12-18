@@ -80,6 +80,10 @@ function normalizeCourse(course) {
     coursePhotoUrl: photo,
     saleRate: Number(c.saleRate) || 0,
     discount: Number(c.discount) || 0,
+    price30Days: Number(c.price30Days) || 0,
+    price45Days: Number(c.price45Days) || 0,
+    price60Days: Number(c.price60Days) || 0,
+    price90Days: Number(c.price90Days) || 0,
     isForMobile: c.isForMobile !== false,
     isActive: c.isActive !== false,
     courseDescription: typeof c.courseDescription === "string" ? c.courseDescription : "",
@@ -343,12 +347,13 @@ async function getStripePlan() {
   };
 }
 
-async function createPaymentIntent({ appUserId, courseId, includeAIAssistant = false }) {
+async function createPaymentIntent({ appUserId, courseId, includeAIAssistant = false, durationDays = null }) {
   const data = await clientFetch("/api/Stripe/CreatePaymentIntent", {
     method: "POST",
     body: JSON.stringify({
       appUserId,
       courseId,
+      durationDays,
       includeAIAssistant,
       preserveExistingCourses: true
     })
@@ -365,13 +370,14 @@ async function createPaymentIntent({ appUserId, courseId, includeAIAssistant = f
   };
 }
 
-async function confirmPayment({ appUserId, paymentIntentId, courseId, includeAIAssistant = false }) {
+async function confirmPayment({ appUserId, paymentIntentId, courseId, includeAIAssistant = false, durationDays = null }) {
   const data = await clientFetch("/api/Stripe/Confirm", {
     method: "POST",
     body: JSON.stringify({
       appUserId,
       paymentIntentId,
       courseId,
+      durationDays,
       includeAIAssistant,
       preserveExistingCourses: true
     })

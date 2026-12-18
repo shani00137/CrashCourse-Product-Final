@@ -64,10 +64,14 @@ export default function UpgradeScreen() {
     courseId?: string;
     courseName?: string;
     coursePrice?: string;
+    durationDays?: string;
   }>();
   const selectedCourseId = Number(params.courseId) || 0;
   const selectedCourseName = (params.courseName ?? "").trim();
   const selectedCourseRate = Number(params.coursePrice) || 0;
+  const selectedDurationDays = [30, 45, 60, 90].includes(Number(params.durationDays))
+    ? Number(params.durationDays)
+    : undefined;
 
   const [plan, setPlan] = useState<StripePlanInfo | null>(null);
   const [planLoading, setPlanLoading] = useState(true);
@@ -123,6 +127,7 @@ export default function UpgradeScreen() {
         paymentIntentId: paymentIntentId || undefined,
         courseId: selectedCourseId || undefined,
         includeAIAssistant: addAI || undefined,
+        durationDays: selectedDurationDays,
       });
 
       if (res.verified) {
@@ -178,6 +183,7 @@ export default function UpgradeScreen() {
         appUserId: user.appUserId,
         courseId: selectedCourseId || undefined,
         includeAIAssistant: addAI || undefined,
+        durationDays: selectedDurationDays,
       });
 
       if (!res.succeeded || !res.clientSecret) {

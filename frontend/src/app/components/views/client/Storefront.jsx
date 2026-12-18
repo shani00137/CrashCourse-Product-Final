@@ -48,7 +48,9 @@ import {
   effectiveRate,
   formatPrice,
   getCart,
-  removeFromCart
+  priceForDuration,
+  removeFromCart,
+  saveCart
 } from "../../../../services/clientCart";
 import { ClientAccountPage, ClientLoginPage } from "./ClientAccount";
 
@@ -751,7 +753,48 @@ function Field({ label, icon: Icon, children }) {
   );
 }
 
-function RegisterForm({ cart, countries, countriesLoading, onRegistered }) {
+function DurationSelector({ primaryCourse, durationDays, onDurationChange, compact = false }) {
+  const durationOptions = [
+    { days: 30, price: priceForDuration(primaryCourse, 30) },
+    { days: 45, price: priceForDuration(primaryCourse, 45) },
+    { days: 60, price: priceForDuration(primaryCourse, 60) },
+    { days: 90, price: priceForDuration(primaryCourse, 90) }
+  ];
+
+  return (
+    <div className={compact ? "space-y-2" : "space-y-3"}>
+      {!compact && (
+        <div className="flex items-center gap-3 border-t border-slate-100 pt-5">
+          <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Course duration</span>
+          <span className="h-px flex-1 bg-slate-100" />
+        </div>
+      )}
+      <p className="text-xs text-slate-500">Choose your access duration for <span className="font-semibold text-slate-700">{primaryCourse?.courseName || "this course"}</span>.</p>
+      <div className={compact ? "grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-3 sm:grid-cols-4"}>
+        {durationOptions.map((opt) => {
+          const selected = Number(durationDays) === opt.days;
+          return (
+            <button
+              key={opt.days}
+              type="button"
+              onClick={() => onDurationChange(opt.days)}
+              className={`rounded-2xl border p-3 text-left transition ${selected ? "border-[#C41E3A] bg-[#FFF5F6] shadow-sm ring-1 ring-[#C41E3A]/20" : "border-slate-200 bg-white hover:border-slate-300"}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-sm font-bold ${selected ? "text-[#C41E3A]" : "text-slate-900"}`}>{opt.days} Days</span>
+                {selected ? <CheckCircle2 size={15} className="text-[#C41E3A]" /> : <span className="h-[15px] w-[15px] rounded-full border border-slate-300" />}
+              </div>
+              <div className={`font-extrabold tracking-tight text-slate-900 ${compact ? "mt-1 text-base" : "mt-2 text-lg"}`}>{formatPrice(opt.price)}</div>
+              <div className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{opt.price > 0 ? "Course price" : "Set by admin"}</div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function RegisterForm({ cart, countries, countriesLoading, onRegistered, durationDays, onDurationChange }) {
   const [form, setForm] = useState({
     firstName: "",
     lastName: "",
@@ -764,17 +807,10 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered }) {
     password: "",
     confirmPassword: ""
   });
-  const [durationDays, setDurationDays] = useState(30);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const primaryCourse = cart[0];
-  const durationOptions = [
-    { days: 30, price: Number(primaryCourse?.price30Days || 0) },
-    { days: 45, price: Number(primaryCourse?.price45Days || 0) },
-    { days: 60, price: Number(primaryCourse?.price60Days || 0) },
-    { days: 90, price: Number(primaryCourse?.price90Days || 0) }
-  ];
 
   const update = (key, value) => setForm(current => ({ ...current, [key]: value }));
 
@@ -848,34 +884,6 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered }) {
       <Field label="Address" icon={MapPin}>
         <textarea className={`${inputClass} h-24 resize-none py-3`} value={form.address} onChange={e => update("address", e.target.value)} placeholder="Street, city, country" autoComplete="street-address" />
       </Field>
-
-      <div className="space-y-3">
-        <div className="flex items-center gap-3 border-t border-slate-100 pt-5">
-          <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Course duration</span>
-          <span className="h-px flex-1 bg-slate-100" />
-        </div>
-        <p className="text-xs text-slate-500">Choose your access duration for <span className="font-semibold text-slate-700">{primaryCourse?.courseName || "this course"}</span>.</p>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {durationOptions.map((opt) => {
-            const selected = Number(durationDays) === opt.days;
-            return (
-              <button
-                key={opt.days}
-                type="button"
-                onClick={() => setDurationDays(opt.days)}
-                className={`rounded-2xl border p-3 text-left transition ${selected ? "border-[#C41E3A] bg-[#FFF5F6] shadow-sm ring-1 ring-[#C41E3A]/20" : "border-slate-200 bg-white hover:border-slate-300"}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`text-sm font-bold ${selected ? "text-[#C41E3A]" : "text-slate-900"}`}>{opt.days} Days</span>
-                  {selected ? <CheckCircle2 size={15} className="text-[#C41E3A]" /> : <span className="h-[15px] w-[15px] rounded-full border border-slate-300" />}
-                </div>
-                <div className="mt-2 text-lg font-extrabold tracking-tight text-slate-900">{formatPrice(opt.price)}</div>
-                <div className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{opt.price > 0 ? "Course price" : "Set by admin"}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
       <div className="space-y-4">
         <div className="flex items-center gap-3 border-t border-slate-100 pt-5">
@@ -982,7 +990,7 @@ function SignInForm({ onSignedIn, onCancel }) {
   );
 }
 
-function PaymentStep({ cart, session, onSuccess, onUseAnotherAccount }) {
+function PaymentStep({ cart, session, durationDays, onSuccess, onUseAnotherAccount }) {
   const cardMountRef = useRef(null);
   const cardElementRef = useRef(null);
   const stripeRef = useRef(null);
@@ -992,7 +1000,7 @@ function PaymentStep({ cart, session, onSuccess, onUseAnotherAccount }) {
   const [error, setError] = useState("");
   const [paying, setPaying] = useState(false);
   const [progress, setProgress] = useState("");
-  const total = cartTotal(cart);
+  const total = cartTotal(cart, durationDays);
 
   useEffect(() => {
     let cancelled = false;
@@ -1052,12 +1060,13 @@ function PaymentStep({ cart, session, onSuccess, onUseAnotherAccount }) {
     try {
       for (let index = 0; index < cart.length; index += 1) {
         const course = cart[index];
-        if (effectiveRate(course) <= 0) {
+        if (effectiveRate(course, durationDays) <= 0) {
           setProgress(`Enrolling in ${course.courseName || "free course"}...`);
           const enrolled = await confirmPayment({
             appUserId: session.appUserId,
             paymentIntentId: "",
-            courseId: course.courseId
+            courseId: course.courseId,
+            durationDays
           });
           if (!enrolled.succeeded) {
             throw new Error(enrolled.message || "We couldn't enroll you in the free course.");
@@ -1067,7 +1076,8 @@ function PaymentStep({ cart, session, onSuccess, onUseAnotherAccount }) {
         setProgress(`Preparing payment ${index + 1} of ${cart.length}...`);
         const intent = await createPaymentIntent({
           appUserId: session.appUserId,
-          courseId: course.courseId
+          courseId: course.courseId,
+          durationDays
         });
         if (!intent.succeeded || !intent.clientSecret) {
           throw new Error(intent.message || "Couldn't start the payment. Please try again.");
@@ -1092,7 +1102,8 @@ function PaymentStep({ cart, session, onSuccess, onUseAnotherAccount }) {
         const confirmed = await confirmPayment({
           appUserId: session.appUserId,
           paymentIntentId: result.paymentIntent.id,
-          courseId: course.courseId
+          courseId: course.courseId,
+          durationDays
         });
         if (!confirmed.succeeded) {
           throw new Error(confirmed.message || "We couldn't confirm this payment. Please try again.");
@@ -1192,6 +1203,7 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
   const [mode, setMode] = useState(() => (getClientSession() ? "payment" : "register"));
   const [countries, setCountries] = useState([]);
   const [countriesLoading, setCountriesLoading] = useState(true);
+  const [durationDays, setDurationDays] = useState(30);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -1234,7 +1246,8 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
   const handlePaid = () => {
     const summary = {
       items: cart,
-      total: cartTotal(cart),
+      durationDays,
+      total: cartTotal(cart, durationDays),
       name: session?.name || session?.username || "",
       email: session?.email || "",
       paidAt: new Date().toISOString()
@@ -1322,6 +1335,7 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
               <PaymentStep
                 cart={cart}
                 session={session}
+                durationDays={durationDays}
                 onSuccess={handlePaid}
                 onUseAnotherAccount={handleUseAnother}
               />
@@ -1348,6 +1362,8 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
                   countries={countries}
                   countriesLoading={countriesLoading}
                   onRegistered={handleRegistered}
+                  durationDays={durationDays}
+                  onDurationChange={setDurationDays}
                 />
               </>
             )}
@@ -1374,9 +1390,9 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
                     <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{course.courseCode || "Course"}</p>
                     <p className="mt-0.5 truncate text-xs font-bold text-slate-900">{course.courseName}</p>
                     <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
-                      <p className="text-xs font-semibold text-[#C41E3A]">{formatPrice(effectiveRate(course))}</p>
-                      {courseDiscount(course) > 0 ? (
-                        <p className="text-[10px] font-semibold text-slate-400 line-through">{formatPrice(course.saleRate)}</p>
+                      <p className="text-xs font-semibold text-[#C41E3A]">{formatPrice(effectiveRate(course, durationDays))}</p>
+                      {courseDiscount(course) > 0 && durationDays ? (
+                        <p className="text-[10px] font-semibold text-slate-400 line-through">{formatPrice(priceForDuration(course, durationDays))}</p>
                       ) : null}
                     </div>
                   </div>
@@ -1389,10 +1405,22 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
               ))}
             </div>
 
+            <div className="mt-4 flex items-center gap-3 border-t border-slate-100 pt-4">
+              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Course duration</span>
+              <span className="h-px flex-1 bg-slate-100" />
+            </div>
+            <div className="mt-3">
+              <DurationSelector primaryCourse={primaryCourse} durationDays={durationDays} onDurationChange={setDurationDays} compact />
+            </div>
+
             <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-sm">
               <div className="flex justify-between text-slate-600">
                 <span>Courses</span>
                 <span>{cart.length}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Duration</span>
+                <span>{durationDays} days</span>
               </div>
               <div className="flex justify-between text-slate-600">
                 <span>Tax</span>
@@ -1401,7 +1429,7 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
             </div>
             <div className="mt-4 flex items-end justify-between rounded-xl bg-slate-50 px-4 py-3">
               <span className="text-sm font-semibold text-slate-700">Total</span>
-              <span className="text-2xl font-bold tracking-tight text-slate-900">{formatPrice(cartTotal(cart))}</span>
+              <span className="text-2xl font-bold tracking-tight text-slate-900">{formatPrice(cartTotal(cart, durationDays))}</span>
             </div>
 
             <div className="mt-4 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-[11px] text-slate-600">
@@ -1421,7 +1449,8 @@ function SuccessPage({ cart }) {
   const location = useLocation();
   const summary = location.state;
   const items = Array.isArray(summary?.items) && summary.items.length > 0 ? summary.items : cart;
-  const total = summary?.total ?? cartTotal(items);
+  const duration = Number(summary?.durationDays) || 30;
+  const total = summary?.total ?? cartTotal(items, duration);
 
   return (
     <section className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
@@ -1445,9 +1474,9 @@ function SuccessPage({ cart }) {
                   <p className="mt-0.5 text-xs text-slate-500">{course.courseCode || "Course"}</p>
                 </div>
                 <div className="text-right">
-                  <span className="text-sm font-semibold text-slate-700">{formatPrice(effectiveRate(course))}</span>
+                  <span className="text-sm font-semibold text-slate-700">{formatPrice(effectiveRate(course, duration))}</span>
                   {courseDiscount(course) > 0 ? (
-                    <p className="text-[10px] font-semibold text-slate-400 line-through">{formatPrice(course.saleRate)}</p>
+                    <p className="text-[10px] font-semibold text-slate-400 line-through">{formatPrice(priceForDuration(course, duration))}</p>
                   ) : null}
                 </div>
               </div>
@@ -1497,6 +1526,23 @@ export function Storefront() {
   useEffect(() => {
     loadCourses();
   }, []);
+
+  // Keep the cart in sync with the latest course data so duration prices
+  // (price30Days/45/60/90Days) always reflect what the admin has set, even for
+  // carts saved before those fields existed.
+  useEffect(() => {
+    if (courses.length === 0) return;
+    const byId = new Map(courses.map(course => [Number(course.courseId), course]));
+    setCart(prev => {
+      const synced = prev
+        .map(item => byId.get(Number(item.courseId)))
+        .filter(Boolean);
+      if (synced.length === prev.length && synced.every((item, i) => item === prev[i])) {
+        return prev;
+      }
+      return saveCart(synced);
+    });
+  }, [courses]);
 
   const handleBuy = course => {
     const next = addToCart([], course);

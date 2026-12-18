@@ -134,7 +134,7 @@ namespace MdLabScience.Controllers
                             return Ok(new { succeeded = false, configured = true, message = "Course not found." });
                         }
 
-                        amountMinorUnits = StripeService.ToMinorUnits(EffectiveCourseRate(course));
+                        amountMinorUnits = StripeService.ToMinorUnits(EffectiveCourseRate(course, value.DurationDays));
                         itemName = course.CourseName ?? "Course access";
                     }
                     else
@@ -175,6 +175,7 @@ namespace MdLabScience.Controllers
                         Phone = applicant.Mobile,
                         ItemName = itemName,
                         Months = service.ProMonths,
+                        DurationDays = value.DurationDays,
                         IncludeAIAssistant = includeAI,
                         PreserveExistingCourses = value.PreserveExistingCourses
                     };
@@ -251,7 +252,7 @@ namespace MdLabScience.Controllers
                         ? value.CourseId
                         : (int?)null;
 
-                    long expectedAmount = ExpectedAmountMinorUnits(db, service, courseId);
+                    long expectedAmount = ExpectedAmountMinorUnits(db, service, courseId, value.DurationDays);
 
                     if (service.IsConfigured && !string.IsNullOrWhiteSpace(value.PaymentIntentId))
                     {
@@ -280,7 +281,8 @@ namespace MdLabScience.Controllers
                             // check above).
                             bool includeAI = intent.IncludesAIAssistant || value.IncludeAIAssistant;
                             bool preserveCourses = intent.PreservesExistingCourses || value.PreserveExistingCourses;
-                            ActivateAccess(db, value.AppUserId, applicant, courseId, nowLocal, service.ProMonths, value.PaymentIntentId, includeAI, preserveCourses);
+                            int? durationDays = intent.DurationDays ?? value.DurationDays;
+                            ActivateAccess(db, value.AppUserId, applicant, courseId, nowLocal, service.ProMonths, value.PaymentIntentId, includeAI, preserveCourses, durationDays);
 
                             return Ok(new
                             {
@@ -415,6 +417,7 @@ namespace MdLabScience.Controllers
                         return Ok();
                     }
 
+                    int.TryParse((string?)metadata["durationDays"], out int webhookDurationDays);
                     DateTime nowLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Pakistan_Standard_Time);
                     ActivateAccess(
                         db,
@@ -425,7 +428,8 @@ namespace MdLabScience.Controllers
                         service.ProMonths,
                         (string?)intent["id"],
                         includeAI,
-                        preserveCourses);
+                        preserveCourses,
+                        webhookDurationDays > 0 ? (int?)webhookDurationDays : null);
 
                     return Ok();
                 }
@@ -436,22 +440,42 @@ namespace MdLabScience.Controllers
             }
         }
 
-        // Applies the course discount percentage (0-100) to the sale rate so the
-        // advertised price and the amount charged always match.
-        private static double EffectiveCourseRate(CourseTb? course)
+        private static double CourseRateForDuration(CourseTb? course, int? durationDays)
         {
             if (course == null)
             {
                 return 0;
             }
 
+            var price = durationDays switch
+            {
+                30 => course.Price30Days,
+                45 => course.Price45Days,
+                60 => course.Price60Days,
+                90 => course.Price90Days,
+                _ => 0
+            };
+
+            return price > 0 ? price : course.SaleRate;
+        }
+
+        // Applies the course discount percentage (0-100) to the sale rate so the
+        // advertised price and the amount charged always match.
+        private static double EffectiveCourseRate(CourseTb? course, int? durationDays = null)
+        {
+            if (course == null)
+            {
+                return 0;
+            }
+
+            var rate = CourseRateForDuration(course, durationDays);
             var discount = Math.Clamp(course.Discount, 0, 100);
             if (discount <= 0)
             {
-                return course.SaleRate;
+                return rate;
             }
 
-            return Math.Round(course.SaleRate * (1 - discount / 100.0), 2, MidpointRounding.AwayFromZero);
+            return Math.Round(rate * (1 - discount / 100.0), 2, MidpointRounding.AwayFromZero);
         }
 
         // The expected price (smallest unit) for the item being paid for:
@@ -459,12 +483,13 @@ namespace MdLabScience.Controllers
         private static long ExpectedAmountMinorUnits(
             MdLabScienceDbEntities db,
             StripeService service,
-            int? courseId)
+            int? courseId,
+            int? durationDays = null)
         {
             if (courseId.HasValue)
             {
                 var course = db.CourseTbs.Where(x => x.CourseId == courseId.Value).FirstOrDefault();
-                return course == null ? 0 : StripeService.ToMinorUnits(EffectiveCourseRate(course));
+                return course == null ? 0 : StripeService.ToMinorUnits(EffectiveCourseRate(course, durationDays));
             }
 
             return service.ProAmountCents;
@@ -483,14 +508,17 @@ namespace MdLabScience.Controllers
             int months,
             string? paymentIntentId = null,
             bool includeAIAssistant = false,
-            bool preserveExistingCourses = false)
+            bool preserveExistingCourses = false,
+            int? durationDays = null)
         {
             if (!applicant.RegistrationDate.HasValue)
             {
                 applicant.RegistrationDate = nowLocal;
             }
 
-            applicant.ExpiryDate = nowLocal.AddMonths(months > 0 ? months : 1);
+            applicant.ExpiryDate = durationDays == 30 || durationDays == 45 || durationDays == 60 || durationDays == 90
+                ? nowLocal.AddDays(durationDays.Value)
+                : nowLocal.AddMonths(months > 0 ? months : 1);
             applicant.IsActive = applicant.ExpiryDate > nowLocal;
 
             // A paid AI Assistant add-on enables AI for this mobile user.
@@ -519,7 +547,7 @@ namespace MdLabScience.Controllers
             // Build the invoice + send the receipt. Idempotent: the webhook and
             // the client Confirm can both land for the same payment, and each
             // must not create a second invoice.
-            CreateInvoiceForPayment(db, applicant, courseId, nowLocal, months, paymentIntentId, includeAIAssistant);
+            CreateInvoiceForPayment(db, applicant, courseId, nowLocal, months, paymentIntentId, includeAIAssistant, durationDays);
         }
 
         // Records an ApplicantInvoiceTB (+ line item and a transaction row) for a
@@ -533,7 +561,8 @@ namespace MdLabScience.Controllers
             DateTime nowLocal,
             int months,
             string? paymentIntentId,
-            bool includeAIAssistant = false)
+            bool includeAIAssistant = false,
+            int? durationDays = null)
         {
             try
             {
@@ -560,9 +589,9 @@ namespace MdLabScience.Controllers
                 if (courseId.HasValue && courseId.Value > 0)
                 {
                     var course = db.CourseTbs.Where(x => x.CourseId == courseId.Value).FirstOrDefault();
-                    var saleRate = course?.SaleRate ?? 0;
-                    amountMajor = EffectiveCourseRate(course);
-                    discountMajor = Math.Round(saleRate - amountMajor, 2, MidpointRounding.AwayFromZero);
+                    var durationRate = CourseRateForDuration(course, durationDays);
+                    amountMajor = EffectiveCourseRate(course, durationDays);
+                    discountMajor = Math.Round(durationRate - amountMajor, 2, MidpointRounding.AwayFromZero);
                     itemName = course?.CourseName ?? "Course access";
                 }
                 else

@@ -213,12 +213,18 @@ const filteredCourses = courses.filter((c) => {
         // Continue into the paywall for the single course the user selected at
         // registration: pass its id/name/rate so checkout prices that course.
         const selected = courses.find((c) => c.courseId === courseId);
+        const durationRate =
+          durationDays === 30 ? selected?.price30Days :
+          durationDays === 45 ? selected?.price45Days :
+          durationDays === 60 ? selected?.price60Days :
+          durationDays === 90 ? selected?.price90Days : 0;
         router.replace({
           pathname: "/upgrade",
           params: {
             courseId: String(courseId),
             courseName,
-            coursePrice: String(selected?.saleRate ?? 0),
+            coursePrice: String(Number(durationRate) > 0 ? Number(durationRate) : Number(selected?.saleRate ?? 0)),
+            durationDays: String(durationDays),
           },
         });
       } else {

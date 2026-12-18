@@ -13,6 +13,10 @@ namespace MdLabScience.Models
         // enrolls the applicant in that course once the payment is confirmed.
         public int? CourseId { get; set; }
 
+        // Selected access duration (30/45/60/90). When provided for a course
+        // purchase the server prices by that duration's configured price.
+        public int? DurationDays { get; set; }
+
         // Optional: add the AI Assistant add-on ($10 static) to this payment.
         // When true the amount includes the add-on and the paid user is granted
         // AI access.
@@ -36,6 +40,9 @@ namespace MdLabScience.Models
         public string? PaymentIntentId { get; set; }
 
         public int? CourseId { get; set; }
+
+        // Selected access duration (30/45/60/90) used to validate the paid amount.
+        public int? DurationDays { get; set; }
 
         // When true the user bought the AI Assistant add-on; the server enables
         // AI access once the payment is verified.

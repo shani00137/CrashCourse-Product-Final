@@ -307,6 +307,11 @@ namespace MdLabScience.Utility
                         (string?)metadata?["preserveExistingCourses"],
                         "true",
                         StringComparison.OrdinalIgnoreCase);
+                    int.TryParse(
+                        (string?)metadata?["durationDays"],
+                        NumberStyles.Integer,
+                        CultureInfo.InvariantCulture,
+                        out int durationDays);
 
                     return new StripePaymentIntentResult
                     {
@@ -322,6 +327,7 @@ namespace MdLabScience.Utility
                         Status = status,
                         IncludesAIAssistant = includesAI,
                         PreservesExistingCourses = preserveExistingCourses,
+                        DurationDays = durationDays > 0 ? (int?)durationDays : null,
                         Message = succeeded ? null : "This payment wasn't completed."
                     };
                 }
@@ -405,6 +411,7 @@ namespace MdLabScience.Utility
                 new("metadata[courseId]", (context.CourseId ?? 0).ToString(CultureInfo.InvariantCulture)),
                 new("metadata[includeAIAssistant]", context.IncludeAIAssistant ? "true" : "false"),
                 new("metadata[preserveExistingCourses]", context.PreserveExistingCourses ? "true" : "false"),
+                new("metadata[durationDays]", (context.DurationDays ?? 0).ToString(CultureInfo.InvariantCulture)),
                 new("metadata[months]", context.Months.ToString(CultureInfo.InvariantCulture))
             };
 
@@ -454,6 +461,8 @@ namespace MdLabScience.Utility
         public string? Phone { get; set; }
         public string? ItemName { get; set; }
         public int Months { get; set; } = 1;
+        // Optional access duration (30/45/60/90 days) for a course purchase.
+        public int? DurationDays { get; set; }
         // When true the payment also covers the AI Assistant add-on, and the
         // paid user gets IsAIAllowed enabled.
         public bool IncludeAIAssistant { get; set; }
@@ -479,5 +488,7 @@ namespace MdLabScience.Utility
         // Whether the PaymentIntent's metadata says existing course selections
         // must be kept (web cart checkout).
         public bool PreservesExistingCourses { get; set; }
+        // Access duration recorded in the PaymentIntent's metadata, if any.
+        public int? DurationDays { get; set; }
     }
 }
