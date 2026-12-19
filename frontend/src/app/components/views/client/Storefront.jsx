@@ -243,20 +243,19 @@ function Footer() {
   );
 }
 
-function CourseCard({ course, onBuy, onView }) {
-  const openDetails = () => onView(course);
+function CourseCard({ course, onBuy, onView, expanded }) {
   return (
     <article
-      onClick={openDetails}
+      onClick={() => onView(course)}
       role="button"
       tabIndex={0}
       onKeyDown={event => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          openDetails();
+          onView(course);
         }
       }}
-      className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-slate-200/70 focus:outline-none focus:ring-4 focus:ring-[#C41E3A]/10"
+      className={`group flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-slate-200/70 focus:outline-none focus:ring-4 focus:ring-[#C41E3A]/10 ${expanded ? "border-[#C41E3A]/30 ring-2 ring-[#C41E3A]/10" : "border-slate-200"}`}
     >
       <div className="relative h-52 overflow-hidden bg-slate-100">
         <CourseImage course={course} className="transition duration-500 group-hover:scale-[1.03]" />
@@ -300,32 +299,36 @@ function CourseCard({ course, onBuy, onView }) {
               <p className="mt-0.5 text-xl font-bold tracking-tight text-slate-900">{formatPrice(course.saleRate)}</p>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={event => {
-                event.stopPropagation();
-                onBuy(course);
-              }}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#C41E3A] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#A0192F]"
-            >
-              Enroll <ArrowRight size={14} />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={event => {
+              event.stopPropagation();
+              onBuy(course);
+            }}
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#C41E3A] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#A0192F]"
+          >
+            Enroll <ArrowRight size={14} />
+          </button>
         </div>
       </div>
     </article>
   );
 }
 
-function CourseDetailModal({ course, onBuy, onClose }) {
+function ExpandedCourseCard({ course, onBuy, onCollapse }) {
+  const ref = useRef(null);
+
   useEffect(() => {
-    const onKeyDown = event => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+    const el = ref.current;
+    if (!el) return;
+    const id = window.requestAnimationFrame(() => {
+      const headerOffset = 96;
+      const top = el.getBoundingClientRect().top + window.scrollY - headerOffset;
+      window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      el.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, []);
 
   const details = [
     course.courseLevel ? { label: "Level", value: course.courseLevel } : null,
@@ -341,132 +344,130 @@ function CourseDetailModal({ course, onBuy, onClose }) {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-6" onClick={onClose}>
-      <div
-        className="relative max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
-        onClick={event => event.stopPropagation()}
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-500 shadow-sm transition hover:text-slate-900"
-          aria-label="Close course details"
-        >
-          <X size={16} />
-        </button>
-
-        <div className="grid gap-0 lg:grid-cols-[1fr_360px]">
-          <div className="p-5 sm:p-8">
-            <div className="overflow-hidden rounded-2xl bg-slate-100">
-              <div className="h-56 sm:h-72">
-                <CourseImage course={course} />
-              </div>
-            </div>
-
-            <div className="mt-6 flex flex-wrap items-center gap-2">
-              {course.courseCode ? (
-                <span className="rounded-full bg-rose-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-[#C41E3A]">
-                  {course.courseCode}
-                </span>
-              ) : null}
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-700">
-                <BadgeCheck size={12} /> Verified curriculum
+    <article
+      ref={ref}
+      tabIndex={-1}
+      className="col-span-full scroll-mt-24 overflow-hidden rounded-3xl border border-[#C41E3A]/15 bg-white shadow-xl shadow-slate-200/70 ring-1 ring-[#C41E3A]/10 outline-none"
+      style={{ animation: "storefront-expand 220ms cubic-bezier(0.16, 1, 0.3, 1)" }}
+    >
+      <div className="grid gap-0 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+        <div className="relative min-h-[280px] bg-slate-100 sm:min-h-[360px]">
+          <CourseImage course={course} className="absolute inset-0 h-full w-full" />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-slate-950/10 to-transparent" />
+          <div className="absolute left-4 top-4 flex flex-wrap gap-2">
+            {course.courseCode ? (
+              <span className="rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-slate-800 shadow-sm">
+                {course.courseCode}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-600">
-                <Smartphone size={12} /> App access
-              </span>
-            </div>
-
-            <h2 className="mt-4 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            ) : null}
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/90 px-3 py-1 text-[11px] font-bold text-white shadow-sm backdrop-blur">
+              <BadgeCheck size={12} /> Verified
+            </span>
+          </div>
+          {courseDiscount(course) > 0 ? (
+            <span className="absolute right-4 top-4 rounded-full bg-[#C41E3A] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-white shadow-lg shadow-[#C41E3A]/30">
+              Save {courseDiscount(course)}%
+            </span>
+          ) : null}
+          <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Selected course</p>
+            <h2 className="mt-2 max-w-xl text-2xl font-bold leading-tight tracking-tight text-white sm:text-3xl">
               {course.courseName || "Untitled course"}
             </h2>
+          </div>
+        </div>
 
-            {details.length ? (
-              <div className="mt-5 grid grid-cols-3 gap-3">
-                {details.map(item => (
-                  <div key={item.label} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{item.label}</p>
-                    <p className="mt-1 text-sm font-semibold text-slate-900">{item.value}</p>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            <div className="mt-6">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">About this course</h3>
-              {course.courseDescription ? (
-                <div
-                  className="mt-2 text-sm leading-relaxed text-slate-600 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_img]:my-3 [&_img]:max-w-full [&_img]:rounded-lg"
-                  dangerouslySetInnerHTML={{ __html: course.courseDescription }}
-                />
-              ) : (
-                <p className="mt-2 text-sm leading-relaxed text-slate-500">
-                  Build confidence with a structured crash course designed for busy health care professionals. Study the full material, review exercises, and prepare with timed tests.
-                </p>
-              )}
+        <div className="flex flex-col p-5 sm:p-7">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-[11px] font-semibold text-[#C41E3A]">
+                <Smartphone size={12} /> Mobile app access
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-semibold text-slate-600">
+                <ShieldCheck size={12} /> Secure checkout
+              </span>
             </div>
-
-            <div className="mt-6">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">What's included</h3>
-              <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-                {includes.map(item => (
-                  <li key={item} className="flex items-start gap-2 text-sm text-slate-600">
-                    <CheckCircle2 size={17} className="mt-0.5 flex-shrink-0 text-emerald-600" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <button
+              type="button"
+              onClick={onCollapse}
+              className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition hover:border-slate-300 hover:text-slate-900"
+              aria-label="Collapse course details"
+              title="Collapse"
+            >
+              <X size={16} />
+            </button>
           </div>
 
-          <div className="border-t border-slate-100 bg-slate-50/70 p-5 sm:p-8 lg:border-l lg:border-t-0">
-            <div className="lg:sticky lg:top-4">
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">One-time payment</p>
+          {details.length ? (
+            <div className="mt-5 grid grid-cols-3 gap-3">
+              {details.map(item => (
+                <div key={item.label} className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-3">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{item.label}</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">{item.value}</p>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="mt-5">
+            <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">About this course</h3>
+            {course.courseDescription ? (
+              <div
+                className="mt-2 max-h-44 overflow-y-auto pr-1 text-sm leading-relaxed text-slate-600 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_img]:my-3 [&_img]:max-w-full [&_img]:rounded-lg"
+                dangerouslySetInnerHTML={{ __html: course.courseDescription }}
+              />
+            ) : (
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                A focused crash course for busy health care professionals — structured lessons, practice, and exam-ready revision in one place.
+              </p>
+            )}
+          </div>
+
+          <div className="mt-5">
+            <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">What's included</h3>
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+              {includes.map(item => (
+                <li key={item} className="flex items-start gap-2 text-sm text-slate-600">
+                  <CheckCircle2 size={16} className="mt-0.5 flex-shrink-0 text-emerald-600" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="mt-6 flex flex-col gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">One-time payment</p>
               {courseDiscount(course) > 0 ? (
-                <>
-                  <div className="mt-1 flex flex-wrap items-baseline gap-3">
-                    <p className="text-4xl font-bold tracking-tight text-[#C41E3A]">{formatPrice(effectiveRate(course))}</p>
-                    <p className="text-lg font-semibold text-slate-400 line-through">{formatPrice(course.saleRate)}</p>
-                  </div>
-                  <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-emerald-700">
-                    <Sparkles size={12} /> Save {courseDiscount(course)}% today
-                  </span>
-                </>
+                <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                  <p className="text-3xl font-bold tracking-tight text-[#C41E3A]">{formatPrice(effectiveRate(course))}</p>
+                  <p className="text-base font-semibold text-slate-400 line-through">{formatPrice(course.saleRate)}</p>
+                </div>
               ) : (
-                <p className="mt-1 text-4xl font-bold tracking-tight text-slate-900">{formatPrice(course.saleRate)}</p>
+                <p className="mt-1 text-3xl font-bold tracking-tight text-slate-900">{formatPrice(course.saleRate)}</p>
               )}
-              <p className="mt-1 text-xs text-slate-500">Full course access. No subscription.</p>
-
-              <div className="mt-6 space-y-3">
-                <button
-                  type="button"
-                  onClick={() => onBuy(course)}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#C41E3A] px-5 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#A0192F]"
-                >
-                  Enroll now <ArrowRight size={16} />
-                </button>
-              </div>
-
-              <div className="mt-6 space-y-2.5 rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-600">
-                <p className="flex items-center gap-2"><ShieldCheck size={14} className="text-emerald-600" /> Secure Stripe checkout</p>
-                <p className="flex items-center gap-2"><Smartphone size={14} className="text-emerald-600" /> Read material in the app</p>
-                <p className="flex items-center gap-2"><BadgeCheck size={14} className="text-emerald-600" /> Verified content</p>
-              </div>
-
-              <div className="mt-6 flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
-                <div className="h-12 w-14 flex-shrink-0 overflow-hidden rounded-lg bg-slate-100">
-                  <CourseImage course={course} />
-                </div>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-bold text-slate-900">{course.courseName}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-500">{course.courseCode || "Mobile crash course"}</p>
-                </div>
-              </div>
+              <p className="mt-1 text-xs text-slate-500">Full access · No subscription</p>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={onCollapse}
+                className="inline-flex h-11 items-center justify-center rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+              >
+                Collapse
+              </button>
+              <button
+                type="button"
+                onClick={() => onBuy(course)}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#C41E3A] px-6 text-sm font-bold text-white shadow-sm shadow-[#C41E3A]/20 transition hover:bg-[#A0192F]"
+              >
+                Enroll now <ArrowRight size={16} />
+              </button>
             </div>
           </div>
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -541,15 +542,19 @@ function AppPromo() {
 
 function Catalog({ courses, loading, error, onReload, onBuy }) {
   const [query, setQuery] = useState("");
-  const [detailCourse, setDetailCourse] = useState(null);
+  const [expandedCourseId, setExpandedCourseId] = useState(null);
+
   const filtered = courses.filter(course => {
-    const value = query.trim().toLowerCase();
-    if (!value) return true;
-    return (
-      (course.courseName || "").toLowerCase().includes(value) ||
-      (course.courseCode || "").toLowerCase().includes(value)
-    );
+    if (!query.trim()) return true;
+    const q = query.toLowerCase();
+    return [course.courseName, course.courseCode, course.courseDescription, course.courseLevel]
+      .filter(Boolean)
+      .some(value => value.toLowerCase().includes(q));
   });
+
+  const toggleCourse = (course) => {
+    setExpandedCourseId(current => current === course.courseId ? null : course.courseId);
+  };
 
   return (
     <>
@@ -694,29 +699,29 @@ function Catalog({ courses, loading, error, onReload, onBuy }) {
         ) : null}
 
         {!loading && !error && filtered.length > 0 ? (
-          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map(course => (
-              <CourseCard
-                key={course.courseId}
-                course={course}
-                onBuy={onBuy}
-                onView={setDetailCourse}
-              />
-            ))}
+          <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            {filtered.map(course => {
+              const expanded = expandedCourseId === course.courseId;
+              return expanded ? (
+                <ExpandedCourseCard
+                  key={course.courseId}
+                  course={course}
+                  onBuy={onBuy}
+                  onCollapse={() => setExpandedCourseId(null)}
+                />
+              ) : (
+                <CourseCard
+                  key={course.courseId}
+                  course={course}
+                  onBuy={onBuy}
+                  onView={toggleCourse}
+                  expanded={false}
+                />
+              );
+            })}
           </div>
         ) : null}
       </section>
-
-      {detailCourse ? (
-        <CourseDetailModal
-          course={detailCourse}
-          onBuy={course => {
-            onBuy(course);
-            setDetailCourse(null);
-          }}
-          onClose={() => setDetailCourse(null)}
-        />
-      ) : null}
 
       <AppPromo />
 

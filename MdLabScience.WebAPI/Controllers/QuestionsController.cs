@@ -597,29 +597,33 @@ namespace MdLabScience.Controllers
                 foreach (var q in Query)
                 {
                     string RightOptions = "";
-                    string Options = q.QuestionOptions.Where(x => x.QuestionId == q.QuestionId && x.IsRightAns == true).Select(x => x.Options).FirstOrDefault();
-                    if (Options != null)
+                    var right = q.QuestionOptions.FirstOrDefault(x => x.IsRightAns == true);
+                    if (right?.Options != null)
                     {
-                        RightOptions = StripHTML(Options);
+                        RightOptions = StripHTML(right.Options);
                     }
-                    dt.Rows.Add(q.QuestionId, q.CourseId, q.CourseName, StripHTML(q.QuestionContent), q.DateTime, RightOptions);
 
-                    foreach (DataRow dr in dt.Rows)
+                    var row = dt.NewRow();
+                    row["QuestionId"] = q.QuestionId;
+                    row["CourseId"] = q.CourseId;
+                    row["Course Name"] = q.CourseName;
+                    row["QuestionContent"] = StripHTML(q.QuestionContent);
+                    row["DateTime"] = q.DateTime;
+                    row["RightOption"] = RightOptions;
+
+                    int counter = 1;
+                    foreach (var m in q.QuestionOptions)
                     {
-                        if (int.Parse(dr["QuestionId"].ToString()) == q.QuestionId)
+                        if (counter > 9) break;
+                        row["Option" + counter] = StripHTML(m.Options);
+                        if (m.IsRightAns == true)
                         {
-                            int counter = 1;
-                            foreach (var m in q.QuestionOptions)
-                            {
-                                dr["Option" + counter] = StripHTML(m.Options);
-                                if (m.IsRightAns == true)
-                                {
-                                    dr["RightOptionNo"] = counter;
-                                }
-                                counter = counter + 1;
-                            }
+                            row["RightOptionNo"] = counter;
                         }
+                        counter++;
                     }
+
+                    dt.Rows.Add(row);
                 }
 
                 using (XLWorkbook wb = new XLWorkbook())

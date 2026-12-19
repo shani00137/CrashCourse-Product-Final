@@ -35,7 +35,9 @@ var stdin_default = defineConfig({
     proxy: {
       "/api": {
         target: process.env.VITE_API_URL || "http://localhost:5006",
-        changeOrigin: true
+        changeOrigin: true,
+        timeout: 600000,
+        proxyTimeout: 600000
       }
     }
   }

@@ -136,7 +136,20 @@ async function exportQuestions({ courseId = null, searchTerm = "" } = {}) {
   if (searchTerm && searchTerm.trim()) params.set("searchTerm", searchTerm.trim());
   const qs = params.toString();
   const url = `${API_BASE_URL}/api/Questions/api/Questions/ExportQuestion/${courseId ?? 0}${qs ? `?${qs}` : ""}`;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 600000);
+  let response;
+  try {
+    response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal
+    });
+  } catch (err) {
+    if (err?.name === "AbortError") throw new Error("Export timed out. The question bank is large; please try again.");
+    throw err;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
   if (!response.ok) throw new Error("Export failed");
   const blob = await response.blob();
   const objectUrl = window.URL.createObjectURL(blob);
