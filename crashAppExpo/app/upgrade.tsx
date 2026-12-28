@@ -14,11 +14,12 @@ import { Ionicons } from "@expo/vector-icons";
 import { useStripe, initStripe } from "@stripe/stripe-react-native";
 import { radii, shadows, type ThemePalette } from "@/constants/theme";
 import { useTheme, useThemedStyles } from "@/context/ThemeContext";
-import { useApp } from "@/context/AppContext";
+import { useApp, getEffectivePlanStatus, planStatusFromDetail, normalizePlanStatus } from "@/context/AppContext";
 import {
   createStripePaymentIntent,
   confirmStripePayment,
   getStripePlan,
+  getUserDetailById,
   requestProUpgrade,
   type StripePlanInfo,
 } from "@/services/api";
@@ -119,31 +120,55 @@ export default function UpgradeScreen() {
     };
   }, []);
 
+  const effectiveCheckoutCourseId =
+    selectedCourseId > 0
+      ? selectedCourseId
+      : getEffectivePlanStatus(user) === "pending" && (user?.courseId ?? 0) > 0
+        ? (user?.courseId ?? 0)
+        : 0;
+
   const confirm = async (paymentIntentId: string) => {
     setStatus({ kind: "info", text: "Confirming your payment…" });
     try {
       const res = await confirmStripePayment({
         appUserId: user?.appUserId ?? 0,
         paymentIntentId: paymentIntentId || undefined,
-        courseId: selectedCourseId || undefined,
+        courseId: effectiveCheckoutCourseId || undefined,
         includeAIAssistant: addAI || undefined,
         durationDays: selectedDurationDays,
       });
 
       if (res.verified) {
+        const detail = user?.appUserId
+          ? await getUserDetailById(user.appUserId).catch(() => null)
+          : null;
+        const nextPlanStatus = detail
+          ? planStatusFromDetail(detail)
+          : normalizePlanStatus(res.planStatus) ?? "paid";
+        const rawExpiry = detail?.expiryDate || res.expiryDate;
         updateUser({
-          isTrial: false,
-          planExpiry: res.expiryDate,
-          ...(res.isAIAllowed || addAI ? { isAIAllowed: true } : {}),
+          planStatus: nextPlanStatus,
+          isTrial: nextPlanStatus === "trial",
+          planExpiry: rawExpiry ? rawExpiry.slice(0, 10) : undefined,
+          ...(detail && detail.courseId > 0
+            ? { courseId: detail.courseId, courseName: detail.courseName || user?.courseName }
+            : effectiveCheckoutCourseId > 0
+              ? { courseId: effectiveCheckoutCourseId, courseName: selectedCourseName || user?.courseName }
+              : {}),
+          ...(res.isAIAllowed || addAI
+            ? { isAIAllowed: true }
+            : detail && typeof detail.isAIAllowed === "boolean"
+              ? { isAIAllowed: detail.isAIAllowed }
+              : {}),
         });
         setBusy(false);
         setStatus({
           kind: "success",
           text:
-            (selectedCourseId > 0
-              ? "Course unlocked!"
-              : "Welcome to Pro!") +
-            (addAI ? " AI Assistant enabled." : " Enjoy full access."),
+            nextPlanStatus === "paid"
+              ? (effectiveCheckoutCourseId > 0 ? "Course unlocked!" : "Welcome to Pro!") +
+                (addAI ? " AI Assistant enabled." : " Enjoy full access.")
+              : "Payment confirmed!",
         });
         setTimeout(() => router.replace("/(tabs)/dashboard"), 1000);
       } else if (res.pending) {
@@ -181,7 +206,7 @@ export default function UpgradeScreen() {
     try {
       const res = await createStripePaymentIntent({
         appUserId: user.appUserId,
-        courseId: selectedCourseId || undefined,
+        courseId: effectiveCheckoutCourseId || undefined,
         includeAIAssistant: addAI || undefined,
         durationDays: selectedDurationDays,
       });

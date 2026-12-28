@@ -6,11 +6,39 @@ import React, {
   useState,
 } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { setSessionToken as setApiToken } from "@/services/api";
+import { setSessionToken as setApiToken, getUserDetailById, isTrialByDates } from "@/services/api";
 import { registerDeviceNotifications } from "@/services/notifications";
 
 const SESSION_KEY = "crash_app_session_v1";
 export const SESSION_TTL_DAYS = 7;
+
+export type PlanStatus = "pending" | "trial" | "paid" | "expired" | "blocked";
+
+const PLAN_STATUSES: PlanStatus[] = ["pending", "trial", "paid", "expired", "blocked"];
+
+export function normalizePlanStatus(value?: string | null): PlanStatus | undefined {
+  if (!value) return undefined;
+  const lower = value.toLowerCase() as PlanStatus;
+  return PLAN_STATUSES.includes(lower) ? lower : undefined;
+}
+
+export function planStatusFromDetail(detail: {
+  planStatus?: string;
+  registrationDate?: string;
+  expiryDate?: string;
+}): PlanStatus {
+  const normalized = normalizePlanStatus(detail.planStatus);
+  if (normalized) return normalized;
+  if (isTrialByDates(detail.registrationDate, detail.expiryDate)) return "trial";
+  const start = detail.registrationDate ? new Date(detail.registrationDate).getTime() : NaN;
+  const end = detail.expiryDate ? new Date(detail.expiryDate).getTime() : NaN;
+  if (!Number.isNaN(start) && !Number.isNaN(end)) {
+    const spanDays = (end - start) / (24 * 60 * 60 * 1000);
+    if (spanDays < 5 / 1440) return "pending";
+    if (Date.now() >= end) return "expired";
+  }
+  return "paid";
+}
 
 export interface User {
   name: string;
@@ -20,12 +48,22 @@ export interface User {
   courseId?: number;
   courseName?: string;
   isTrial?: boolean;
+  planStatus?: PlanStatus;
   planExpiry?: string;
   username?: string;
   email?: string;
   phone?: string;
   address?: string;
   isAIAllowed?: boolean;
+}
+
+export function getEffectivePlanStatus(user: User | null | undefined): PlanStatus {
+  if (!user) return "blocked";
+  return user.planStatus ?? (user.isTrial ? "trial" : "paid");
+}
+
+export function hasPaidPlan(user: User | null | undefined): boolean {
+  return !!user && !user.isGuest && getEffectivePlanStatus(user) === "paid";
 }
 
 export interface TestResult {
@@ -107,6 +145,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setSessionToken(session.token || "");
           setApiToken(session.token || "");
         }
+        // Refresh authoritative plan status from the server after restoring so
+        // admin approvals, renewals, and expiry changes apply on app restart.
+        void (async () => {
+          if (!mounted || !session.user.appUserId || session.user.isGuest || !session.token) return;
+          try {
+            const detail = await getUserDetailById(session.user.appUserId);
+            if (!mounted || !detail) return;
+            const planStatus = planStatusFromDetail(detail);
+            setUser((prev) => {
+              if (!prev || prev.appUserId !== session.user.appUserId) return prev;
+              const next: User = {
+                ...prev,
+                planStatus,
+                isTrial: planStatus === "trial",
+                planExpiry: detail.expiryDate ? detail.expiryDate.slice(0, 10) : prev.planExpiry,
+                ...(detail.courseId > 0
+                  ? { courseId: detail.courseId, courseName: detail.courseName || prev.courseName }
+                  : {}),
+                ...(typeof detail.isAIAllowed === "boolean" ? { isAIAllowed: detail.isAIAllowed } : {}),
+              };
+              void persistSession(next, session.token || "");
+              return next;
+            });
+          } catch {
+            // Keep stored session values when the refresh fails.
+          }
+        })();
         // Register the device for push notifications as soon as the session is
         // restored; best-effort and guarded inside the helper.
         void registerDeviceNotifications(session.user.appUserId);
@@ -120,6 +185,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const persistSession = useCallback(async (nextUser: User, token: string) => {

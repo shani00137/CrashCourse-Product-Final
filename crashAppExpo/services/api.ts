@@ -212,7 +212,7 @@ async function request<T>(path: string, body: unknown): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Request failed (${res.status}): ${text}`);
+    throw new Error(formatHttpError(res.status, text));
   }
   return parseBody<T>(res);
 }
@@ -227,7 +227,7 @@ async function get<T>(path: string): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Request failed (${res.status}): ${text}`);
+    throw new Error(formatHttpError(res.status, text));
   }
   return parseBody<T>(res);
 }
@@ -237,6 +237,24 @@ async function get<T>(path: string): Promise<T> {
  * backend's SaveApplicants/SaveAppUser endpoints return plain text strings,
  * so a failed JSON.parse must not throw.
  */
+function formatHttpError(status: number, text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (parsed && typeof parsed.message === "string" && parsed.message.trim()) {
+        return parsed.message;
+      }
+      if (parsed && typeof parsed.title === "string" && parsed.title.trim()) {
+        return parsed.title;
+      }
+    } catch {
+      // Fall through to the raw body text.
+    }
+  }
+  return trimmed ? trimmed : `Request failed (${status}).`;
+}
+
 async function parseBody<T>(res: Response): Promise<T> {
   const text = await res.text();
   if (text.trim().length === 0) return "" as unknown as T;
@@ -427,6 +445,8 @@ export interface LoginResult {
   userToken: string;
   courseId?: number;
   isAIAllowed: boolean;
+  planStatus?: string;
+  isTrial?: boolean;
 }
 
 /**
@@ -461,6 +481,11 @@ export async function loginAppUser({
         : "Invalid username or password."
     );
   }
+  const userToken = typeof row.userToken === "string" ? row.userToken : "";
+  // Set the Bearer token immediately so follow-up calls made before
+  // AppContext.login runs (e.g. getUserDetailById) are authenticated.
+  if (userToken) setSessionToken(userToken);
+
   return {
     isValid: true,
     response:
@@ -473,8 +498,10 @@ export async function loginAppUser({
     address:
       typeof row.address === "string" ? row.address : "",
     applicantId: Number(row.applicantId) || 0,
-    userToken: typeof row.userToken === "string" ? row.userToken : "",
+    userToken,
     isAIAllowed: row.isAIAllowed !== false,
+    planStatus: typeof row.planStatus === "string" ? row.planStatus : undefined,
+    isTrial: typeof row.isTrial === "boolean" ? row.isTrial : undefined,
   };
 }
 
@@ -492,24 +519,30 @@ export interface RegisterApplicantInput {
   countryId: number;
   applyForCountry: number;
   durationDays?: number;
+  /** Explicit plan choice: "trial" grants a real 5-day trial; "pro" starts unpaid (0 days). */
+  planType?: "trial" | "pro";
 }
 
 /**
  * Registers an Applicant via SaveApplicants, then immediately registers the
  * corresponding AppUser (same request time) using the applicant's returned
- * identifiers.
+ * identifiers. The server enforces the 5-day trial / 0-day pending rules.
  */
 export async function registerApplicantWithAppUser(input: RegisterApplicantInput): Promise<{
   applicantId: number;
   appUserId: number;
+  planStatus?: string;
+  expiryDate?: string;
 }> {
   const now = new Date();
-  const durationDays = [30, 45, 60, 90].includes(Number(input.durationDays)) ? Number(input.durationDays) : 30;
+  const planType = input.planType === "trial" ? "trial" : "pro";
+  const isTrial = planType === "trial";
+  const durationDays = isTrial ? 5 : 0;
   const expiryDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
   const registrationNo = `TR-${Date.now().toString().slice(-6)}`;
 
-  const applicantBody: ApplicantRequest & { durationDays: number } = {
+  const applicantBody: ApplicantRequest & { durationDays: number; planType: string } = {
     recordId: 0,
     applicantId: 0,
     registrationNo,
@@ -537,7 +570,7 @@ export async function registerApplicantWithAppUser(input: RegisterApplicantInput
           },
         ]
       : [],
-    isActive: true,
+    isActive: isTrial,
     course: input.courseName,
     appUserId: 0,
     messages: 0,
@@ -548,13 +581,23 @@ export async function registerApplicantWithAppUser(input: RegisterApplicantInput
       isActive: true,
     },
     durationDays,
+    planType,
   };
 
   const applicant = await request<Record<string, unknown>>(
     ENDPOINTS.saveApplicants,
     applicantBody
   );
-  const applicantId = Number(applicant?.applicantId) || 0;
+  if (!applicant || typeof applicant !== "object" || applicant.succeeded === false) {
+    throw new Error(
+      (applicant && typeof applicant.message === "string" && applicant.message) ||
+        "Registration failed. Please try again."
+    );
+  }
+  const applicantId = Number(applicant.applicantId) || 0;
+  if (applicantId <= 0) {
+    throw new Error("Registration failed: server did not return an applicant id.");
+  }
 
   const appUserBody: AppUserRequest = {
     recordId: 0,
@@ -583,7 +626,7 @@ export async function registerApplicantWithAppUser(input: RegisterApplicantInput
           },
         ]
       : [],
-    isActive: true,
+    isActive: isTrial,
     course: input.courseName,
     messages: 0,
     courseMD: DEFAULT_COURSE_MD,
@@ -605,9 +648,23 @@ export async function registerApplicantWithAppUser(input: RegisterApplicantInput
     ENDPOINTS.saveAppUser,
     appUserBody
   );
-  const appUserId = Number(appUser?.appUserId) || 0;
+  if (!appUser || typeof appUser !== "object" || appUser.succeeded === false) {
+    throw new Error(
+      (appUser && typeof appUser.message === "string" && appUser.message) ||
+        "Could not create your login. Please try signing in or contact support."
+    );
+  }
+  const appUserId = Number(appUser.appUserId) || 0;
+  if (appUserId <= 0) {
+    throw new Error("Account created, but login details could not be issued.");
+  }
 
-  return { applicantId, appUserId };
+  return {
+    applicantId,
+    appUserId,
+    planStatus: typeof applicant.planStatus === "string" ? applicant.planStatus : undefined,
+    expiryDate: typeof applicant.expiryDate === "string" ? applicant.expiryDate : expiryDate.toISOString(),
+  };
 }
 
 export interface ApplicantCourse {
@@ -653,6 +710,10 @@ export interface UserDetailInfo {
   registrationDate?: string;
   expiryDate?: string;
   isActive?: boolean;
+  planStatus?: string;
+  isTrial?: boolean;
+  hasFullAccess?: boolean;
+  isAIAllowed?: boolean;
 }
 
 /**
@@ -694,6 +755,10 @@ export async function getUserDetailById(appUserId: number): Promise<UserDetailIn
       typeof r.registrationDate === "string" ? r.registrationDate : undefined,
     expiryDate: typeof r.expiryDate === "string" ? r.expiryDate : undefined,
     isActive: typeof r.isActive === "boolean" ? r.isActive : undefined,
+    planStatus: typeof r.planStatus === "string" ? r.planStatus : undefined,
+    isTrial: typeof r.isTrial === "boolean" ? r.isTrial : undefined,
+    hasFullAccess: typeof r.hasFullAccess === "boolean" ? r.hasFullAccess : undefined,
+    isAIAllowed: typeof r.isAIAllowed === "boolean" ? r.isAIAllowed : undefined,
   };
 }
 
@@ -908,6 +973,8 @@ export interface StripeConfirmInput {
   includeAIAssistant?: boolean;
   /** Optional: access duration (30/45/60/90 days) for a course purchase. */
   durationDays?: number;
+  /** Set when keeping already-enrolled courses (e.g. free course add). */
+  preserveExistingCourses?: boolean;
 }
 
 export interface StripeConfirmResult {
@@ -916,6 +983,7 @@ export interface StripeConfirmResult {
   pending: boolean;
   isActive?: boolean;
   isAIAllowed?: boolean;
+  planStatus?: string;
   expiryDate?: string;
   message: string;
 }
@@ -936,6 +1004,7 @@ export async function confirmStripePayment(
     pending: r.pending === true,
     isActive: typeof r.isActive === "boolean" ? r.isActive : undefined,
     isAIAllowed: typeof r.isAIAllowed === "boolean" ? r.isAIAllowed : undefined,
+    planStatus: typeof r.planStatus === "string" ? r.planStatus : undefined,
     expiryDate: typeof r.expiryDate === "string" ? r.expiryDate : undefined,
     message: typeof r.message === "string" ? r.message : "",
   };

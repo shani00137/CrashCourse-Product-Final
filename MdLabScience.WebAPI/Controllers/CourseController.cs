@@ -33,6 +33,29 @@ namespace MdLabScience.Controllers
             _r2Storage = r2Storage;
         }
 
+        private bool IsAdmin => AppUserAccess.IsAdmin(User);
+        private int CurrentAppUserId => AppUserAccess.CurrentAppUserId(User);
+
+        private bool CanAccessCourseMaterials(MdLabScienceDbEntities db, int courseId)
+        {
+            if (IsAdmin) return true;
+            if (CurrentAppUserId <= 0 || courseId <= 0) return false;
+
+            string planStatus = AppUserAccess.GetPlanStatusForAppUserId(db, CurrentAppUserId, out ApplicantsTb? applicant, out AppUserTb? _);
+            return planStatus == AppUserAccess.Paid
+                && AppUserAccess.IsEnrolledInCourse(db, applicant?.ApplicantId ?? 0, courseId);
+        }
+
+        private bool CanViewCourseExercises(MdLabScienceDbEntities db, int courseId)
+        {
+            if (IsAdmin) return true;
+            if (CurrentAppUserId <= 0 || courseId <= 0) return false;
+
+            string planStatus = AppUserAccess.GetPlanStatusForAppUserId(db, CurrentAppUserId, out ApplicantsTb? applicant, out AppUserTb? _);
+            return (planStatus == AppUserAccess.Paid || planStatus == AppUserAccess.Trial)
+                && AppUserAccess.IsEnrolledInCourse(db, applicant?.ApplicantId ?? 0, courseId);
+        }
+
         [HttpPost]
         [Route("api/Course/GetAllCourses")]
         public IActionResult GetAllCourses([FromBody] PaginationFilter filter)
@@ -320,6 +343,11 @@ namespace MdLabScience.Controllers
         {
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
+                if (!CanAccessCourseMaterials(db, CourseId))
+                {
+                    return StatusCode(403, new { succeeded = false, message = "Course materials are available to active Pro members of this course." });
+                }
+
                 var Query = (from c in db.CourseMaterialTbs
                              join a in db.CourseTbs on c.CourseId equals a.CourseId
                              where c.CourseId == CourseId
@@ -360,6 +388,11 @@ namespace MdLabScience.Controllers
                 if (material == null || string.IsNullOrWhiteSpace(material.CourseUrl))
                 {
                     return NotFound(new { succeeded = false, message = "Course material not found." });
+                }
+
+                if (!CanAccessCourseMaterials(db, material.CourseId))
+                {
+                    return StatusCode(403, new { succeeded = false, message = "Course materials are available to active Pro members of this course." });
                 }
 
                 var fileName = GetMaterialFileName(material.CourseUrl, material.FileName);
@@ -403,6 +436,11 @@ namespace MdLabScience.Controllers
                 if (material == null || string.IsNullOrWhiteSpace(material.CourseUrl))
                 {
                     return NotFound(new { succeeded = false, message = "Course material not found." });
+                }
+
+                if (!CanAccessCourseMaterials(db, material.CourseId))
+                {
+                    return StatusCode(403, new { succeeded = false, message = "Course materials are available to active Pro members of this course." });
                 }
 
                 var fileName = string.IsNullOrWhiteSpace(material.FileName)
@@ -609,6 +647,10 @@ namespace MdLabScience.Controllers
         [Route("api/Course/ChangeStatus/{Id}")]
         public IActionResult ChangeStatus(int Id)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { message = "Only administrators can change course status." });
+            }
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
                 var Query = db.CourseTbs.Where(x => x.CourseId == Id).FirstOrDefault();
@@ -626,7 +668,6 @@ namespace MdLabScience.Controllers
         }
 
         [HttpGet]
-        [AllowAnonymous]
         [Route("api/Course/GetAllExercise")]
         public IActionResult GetAllExercise()
         {
@@ -644,12 +685,16 @@ namespace MdLabScience.Controllers
         // blocks, with the last block clamped to the course's total so every
         // question is reachable and no exercise points past the pool.
         [HttpGet]
-        [AllowAnonymous]
         [Route("api/Course/GetAllExercise/{courseId}")]
         public IActionResult GetAllExerciseForCourse(int courseId)
         {
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
+                if (!CanViewCourseExercises(db, courseId))
+                {
+                    return StatusCode(403, new { message = "Active trial or Pro access to this course is required." });
+                }
+
                 int total = db.QuestionsTBs.Where(x => x.CourseId == courseId).Count();
                 var list = new List<object>();
                 if (total > 0)

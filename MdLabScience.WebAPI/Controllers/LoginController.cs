@@ -139,10 +139,25 @@ namespace MdLabScience.Controllers
                                      a.Address,
                                      a.Email,
                                      c.LoginOn,
-                                     c.IsAIAllowed
+                                     c.IsAIAllowed,
+                                     a.RegistrationDate,
+                                     a.ExpiryDate,
+                                     a.IsActive
                                  }).FirstOrDefault();
                     if (query != null)
                     {
+                        string planStatus = AppUserAccess.GetPlanStatus(query.RegistrationDate, query.ExpiryDate, query.IsActive, query.Status);
+                        if (planStatus == AppUserAccess.Blocked)
+                        {
+                            LoginModelList.Add(new LoginModel
+                            {
+                                IsValid = false,
+                                Response = "Your account is suspended. Please contact support."
+                            });
+                            return Ok(LoginModelList);
+                        }
+
+                        bool isTrial = planStatus == AppUserAccess.Trial;
                         int appUserId = query.AppUserId ?? 0;
                         int applicantId = query.ApplicantId ?? 0;
                         var claims = new List<Claim>
@@ -170,6 +185,8 @@ namespace MdLabScience.Controllers
                                 Address = query.Address,
                                 ApplicantId = applicantId,
                                 IsAIAllowed = query.IsAIAllowed,
+                                PlanStatus = planStatus,
+                                IsTrial = isTrial,
                                 UserToken = token
                             });
                         }
@@ -190,6 +207,8 @@ namespace MdLabScience.Controllers
                                 Address = query.Address,
                                 ApplicantId = applicantId,
                                 IsAIAllowed = query.IsAIAllowed,
+                                PlanStatus = planStatus,
+                                IsTrial = isTrial,
                                 UserToken = token
                             });
                         }

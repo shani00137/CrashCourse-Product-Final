@@ -25,6 +25,8 @@ namespace MdLabScience.Controllers
         private static readonly TimeZoneInfo Pakistan_Standard_Time =
             TimeZoneInfo.FindSystemTimeZoneById("Pakistan Standard Time");
 
+        private static readonly object PaymentActivationLock = new object();
+
         private readonly Microsoft.Extensions.Configuration.IConfiguration _config;
 
         public StripeController(Microsoft.Extensions.Configuration.IConfiguration config)
@@ -248,22 +250,95 @@ namespace MdLabScience.Controllers
                         return Ok(new { succeeded = false, verified = false, pending = false, message = "Applicant not found." });
                     }
 
-                    int? courseId = value.CourseId.HasValue && value.CourseId.Value > 0
-                        ? value.CourseId
-                        : (int?)null;
+                    // Free-course flow (web storefront free items): no PaymentIntent is
+                    // created, but only a course whose server-side price is genuinely
+                    // 0 may be enrolled without a payment — and it never upgrades the
+                    // account's plan status.
+                    if (string.IsNullOrWhiteSpace(value.PaymentIntentId) && service.IsConfigured)
+                    {
+                        int freeCourseId = value.CourseId ?? 0;
+                        var freeCourse = freeCourseId > 0
+                            ? db.CourseTbs.Where(x => x.CourseId == freeCourseId).FirstOrDefault()
+                            : null;
 
-                    long expectedAmount = ExpectedAmountMinorUnits(db, service, courseId, value.DurationDays);
+                        if (freeCourse != null
+                            && EffectiveCourseRate(freeCourse, value.DurationDays) <= 0
+                            && ExpectedAmountMinorUnits(db, service, freeCourseId, value.DurationDays) <= 0)
+                        {
+                            SetApplicantCourse(db, applicant.ApplicantId ?? 0, freeCourseId, true);
+                            db.SaveChanges();
+                            return Ok(new
+                            {
+                                succeeded = true,
+                                verified = true,
+                                pending = false,
+                                isActive = applicant.IsActive,
+                                planStatus = AppUserAccess.GetPlanStatus(applicant, appUser),
+                                expiryDate = applicant.ExpiryDate,
+                                message = "Free course added to your account."
+                            });
+                        }
+                    }
 
                     if (service.IsConfigured && !string.IsNullOrWhiteSpace(value.PaymentIntentId))
                     {
                         StripePaymentIntentResult intent =
-                            await service.RetrievePaymentIntentAsync(value.PaymentIntentId!);
+                            await service.RetrievePaymentIntentAsync(value.PaymentIntentId!.Trim());
 
                         if (intent.Succeeded && intent.Paid)
                         {
-                            if (expectedAmount > 0
-                                && intent.AmountCents.HasValue
-                                && intent.AmountCents.Value < expectedAmount)
+                            // Bind the payment to this exact account using server
+                            // metadata written when the PaymentIntent was created.
+                            if (!intent.MetadataAppUserId.HasValue || intent.MetadataAppUserId.Value != value.AppUserId)
+                            {
+                                return Ok(new
+                                {
+                                    succeeded = false,
+                                    verified = false,
+                                    pending = false,
+                                    message = "This payment was not created for your account."
+                                });
+                            }
+
+                            if (intent.MetadataApplicantId.HasValue
+                                && applicant.ApplicantId.HasValue
+                                && intent.MetadataApplicantId.Value != applicant.ApplicantId.Value)
+                            {
+                                return Ok(new
+                                {
+                                    succeeded = false,
+                                    verified = false,
+                                    pending = false,
+                                    message = "Payment applicant does not match this account."
+                                });
+                            }
+
+                            if (!string.Equals(intent.Currency, service.Currency, StringComparison.OrdinalIgnoreCase))
+                            {
+                                return Ok(new
+                                {
+                                    succeeded = false,
+                                    verified = false,
+                                    pending = false,
+                                    message = "Payment currency does not match the store currency."
+                                });
+                            }
+
+                            // What was purchased comes ONLY from PaymentIntent metadata,
+                            // never from client-supplied course/duration/AI flags.
+                            int? courseId = intent.MetadataCourseId.HasValue && intent.MetadataCourseId.Value > 0
+                                ? intent.MetadataCourseId
+                                : (int?)null;
+                            int? durationDays = intent.DurationDays;
+                            bool includeAI = intent.IncludesAIAssistant;
+                            bool preserveCourses = intent.PreservesExistingCourses || value.PreserveExistingCourses;
+
+                            long expectedAmount = ExpectedAmountMinorUnits(db, service, courseId, durationDays)
+                                + (includeAI ? service.AIAssistantAmountMinorUnits : 0);
+
+                            if ((courseId.HasValue && expectedAmount <= 0)
+                                || (expectedAmount > 0
+                                    && (!intent.AmountCents.HasValue || intent.AmountCents.Value < expectedAmount)))
                             {
                                 return Ok(new
                                 {
@@ -275,15 +350,22 @@ namespace MdLabScience.Controllers
                             }
 
                             DateTime nowLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Pakistan_Standard_Time);
-                            // The add-on is honoured from the PaymentIntent's
-                            // metadata when Stripe reports it; otherwise fall
-                            // back to the client flag (guarded by the amount
-                            // check above).
-                            bool includeAI = intent.IncludesAIAssistant || value.IncludeAIAssistant;
-                            bool preserveCourses = intent.PreservesExistingCourses || value.PreserveExistingCourses;
-                            int? durationDays = intent.DurationDays ?? value.DurationDays;
-                            ActivateAccess(db, value.AppUserId, applicant, courseId, nowLocal, service.ProMonths, value.PaymentIntentId, includeAI, preserveCourses, durationDays);
+                            string activationResult = ActivateAccess(
+                                db, value.AppUserId, applicant, courseId, nowLocal, service.ProMonths,
+                                value.PaymentIntentId!.Trim(), includeAI, preserveCourses, durationDays);
 
+                            if (activationResult == "wrong_account")
+                            {
+                                return Ok(new
+                                {
+                                    succeeded = false,
+                                    verified = false,
+                                    pending = false,
+                                    message = "This payment has already been applied to another account."
+                                });
+                            }
+
+                            string planStatus = AppUserAccess.GetPlanStatus(applicant, appUser);
                             return Ok(new
                             {
                                 succeeded = true,
@@ -291,14 +373,17 @@ namespace MdLabScience.Controllers
                                 pending = false,
                                 isActive = applicant.IsActive,
                                 isAIAllowed = includeAI ? true : (bool?)null,
+                                planStatus = planStatus,
                                 expiryDate = applicant.ExpiryDate,
-                                message = courseId.HasValue
-                                    ? (includeAI
-                                        ? "Payment confirmed. This course and the AI Assistant are now unlocked."
-                                        : "Payment confirmed. This course is now unlocked.")
-                                    : (includeAI
-                                        ? "Payment confirmed. Your Pro access and AI Assistant are now active."
-                                        : "Payment confirmed. Your Pro access is now active.")
+                                message = activationResult == "already_processed"
+                                    ? "Payment already confirmed on your account."
+                                    : (courseId.HasValue
+                                        ? (includeAI
+                                            ? "Payment confirmed. This course and the AI Assistant are now unlocked."
+                                            : "Payment confirmed. This course is now unlocked.")
+                                        : (includeAI
+                                            ? "Payment confirmed. Your Pro access and AI Assistant are now active."
+                                            : "Payment confirmed. Your Pro access is now active."))
                             });
                         }
 
@@ -323,21 +408,36 @@ namespace MdLabScience.Controllers
                                 message = intent.Message ?? "This payment wasn't completed."
                             });
                         }
+
+                        // Only treat a transient Stripe retrieval failure as a
+                        // manual-review case; a non-existent payment id is rejected.
+                        bool retrievalUnreachable = intent.Message != null
+                            && intent.Message.StartsWith("We couldn't confirm this payment right now", StringComparison.Ordinal);
+                        if (!retrievalUnreachable)
+                        {
+                            return Ok(new
+                            {
+                                succeeded = false,
+                                verified = false,
+                                pending = false,
+                                message = intent.Message ?? "Transaction couldn't be confirmed with Stripe."
+                            });
+                        }
                     }
 
-                    // Couldn't independently confirm the payment (no payment
-                    // intent id, missing secret key, or Stripe unreachable).
-                    // Record an owner approval request so nothing is activated
-                    // on trust alone.
+                    // Stripe unreachable or server not configured. Record a manual
+                    // owner approval request — RecordPendingApproval never enrolls
+                    // courses or activates access by itself.
+                    int? requestedCourseId = value.CourseId.HasValue && value.CourseId.Value > 0 ? value.CourseId : (int?)null;
                     DateTime requestedOn = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Pakistan_Standard_Time);
-                    RecordPendingApproval(db, value.AppUserId, applicant.ApplicantId ?? 0, courseId, requestedOn, value.PreserveExistingCourses);
+                    RecordPendingApproval(db, value.AppUserId, applicant.ApplicantId ?? 0, requestedCourseId, requestedOn, value.PreserveExistingCourses);
 
                     return Ok(new
                     {
                         succeeded = true,
                         verified = false,
                         pending = true,
-                        message = "Payment received. Your access will be activated after a quick verification."
+                        message = "Your payment couldn't be verified automatically yet. It is queued for admin review — your access will unlock once confirmed."
                     });
                 }
             }
@@ -413,6 +513,19 @@ namespace MdLabScience.Controllers
 
                     var applicant = db.ApplicantsTbs.Where(x => x.ApplicantId == appUser.ApplicantId).FirstOrDefault();
                     if (applicant == null)
+                    {
+                        return Ok();
+                    }
+
+                    string webhookCurrency = ((string?)intent["currency"] ?? "").Trim();
+                    if (!string.IsNullOrEmpty(webhookCurrency)
+                        && !string.Equals(webhookCurrency, service.Currency, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Ok();
+                    }
+
+                    int.TryParse((string?)metadata["applicantId"], out int webhookApplicantId);
+                    if (webhookApplicantId > 0 && webhookApplicantId != (applicant.ApplicantId ?? 0))
                     {
                         return Ok();
                     }
@@ -499,7 +612,7 @@ namespace MdLabScience.Controllers
         // enrolls the applicant in it. Mirrors the store-purchase activation so
         // every payment path behaves identically. Also records an invoice for
         // the payment and emails the user a receipt.
-        private void ActivateAccess(
+        private string ActivateAccess(
             MdLabScienceDbEntities db,
             int appUserId,
             ApplicantsTb applicant,
@@ -511,43 +624,67 @@ namespace MdLabScience.Controllers
             bool preserveExistingCourses = false,
             int? durationDays = null)
         {
-            if (!applicant.RegistrationDate.HasValue)
-            {
-                applicant.RegistrationDate = nowLocal;
-            }
+            string piRef = string.IsNullOrWhiteSpace(paymentIntentId)
+                ? ""
+                : "Stripe PaymentIntent " + paymentIntentId.Trim();
 
-            applicant.ExpiryDate = durationDays == 30 || durationDays == 45 || durationDays == 60 || durationDays == 90
-                ? nowLocal.AddDays(durationDays.Value)
-                : nowLocal.AddMonths(months > 0 ? months : 1);
-            applicant.IsActive = applicant.ExpiryDate > nowLocal;
-
-            // A paid AI Assistant add-on enables AI for this mobile user.
-            if (includeAIAssistant)
+            lock (PaymentActivationLock)
             {
-                var appUser = db.AppUserTbs.Where(x => x.AppUserId == appUserId).FirstOrDefault();
-                if (appUser != null)
+                // Replay guard: a PaymentIntent may only activate an account once.
+                // Replays (or webhook + Confirm racing) must not reset expiry dates,
+                // overwrite a newer plan, or enroll a different courseId.
+                if (!string.IsNullOrWhiteSpace(piRef))
                 {
-                    appUser.IsAIAllowed = true;
+                    var existingInvoiceApplicantId = db.ApplicantInvoiceTBs
+                        .Where(x => x.Remarks == piRef)
+                        .Select(x => (int?)x.ApplicantId)
+                        .FirstOrDefault();
+                    if (existingInvoiceApplicantId.HasValue)
+                    {
+                        return existingInvoiceApplicantId.Value == (applicant.ApplicantId ?? 0)
+                            ? "already_processed"
+                            : "wrong_account";
+                    }
                 }
+
+                // Paid period starts now, so expiry - registration is exactly the
+                // purchased duration (never a leftover 5-day trial span).
+                applicant.RegistrationDate = nowLocal;
+                applicant.ExpiryDate = durationDays == 30 || durationDays == 45 || durationDays == 60 || durationDays == 90
+                    ? nowLocal.AddDays(durationDays.Value)
+                    : nowLocal.AddMonths(months > 0 ? months : 1);
+                applicant.IsActive = applicant.ExpiryDate > nowLocal;
+
+                // A paid AI Assistant add-on enables AI for this mobile user.
+                if (includeAIAssistant)
+                {
+                    var appUser = db.AppUserTbs.Where(x => x.AppUserId == appUserId).FirstOrDefault();
+                    if (appUser != null)
+                    {
+                        appUser.IsAIAllowed = true;
+                    }
+                }
+
+                var openRequests = db.ProUpgradeRequestTbs
+                    .Where(x => x.AppUserId == appUserId && x.Status == "Pending")
+                    .ToList();
+                foreach (var request in openRequests)
+                {
+                    request.Status = "Approved";
+                    request.ResolvedOn = nowLocal;
+                }
+
+                SetApplicantCourse(db, applicant.ApplicantId ?? 0, courseId ?? 0, preserveExistingCourses);
+
+                db.SaveChanges();
+
+                // Build the invoice + send the receipt. Idempotent: the webhook and
+                // the client Confirm can both land for the same payment, and each
+                // must not create a second invoice.
+                CreateInvoiceForPayment(db, applicant, courseId, nowLocal, months, paymentIntentId, includeAIAssistant, durationDays);
+
+                return "activated";
             }
-
-            var openRequests = db.ProUpgradeRequestTbs
-                .Where(x => x.AppUserId == appUserId && x.Status == "Pending")
-                .ToList();
-            foreach (var request in openRequests)
-            {
-                request.Status = "Approved";
-                request.ResolvedOn = nowLocal;
-            }
-
-            SetApplicantCourse(db, applicant.ApplicantId ?? 0, courseId ?? 0, preserveExistingCourses);
-
-            db.SaveChanges();
-
-            // Build the invoice + send the receipt. Idempotent: the webhook and
-            // the client Confirm can both land for the same payment, and each
-            // must not create a second invoice.
-            CreateInvoiceForPayment(db, applicant, courseId, nowLocal, months, paymentIntentId, includeAIAssistant, durationDays);
         }
 
         // Records an ApplicantInvoiceTB (+ line item and a transaction row) for a
@@ -779,8 +916,8 @@ namespace MdLabScience.Controllers
                 pending.RequestedOn = nowLocal;
             }
 
-            SetApplicantCourse(db, applicantId, courseId ?? 0, preserveExistingCourses);
-
+            // Never enroll courses or change ExpiryDate here: this is only a
+            // manual-review request until an admin approves it.
             db.SaveChanges();
         }
 

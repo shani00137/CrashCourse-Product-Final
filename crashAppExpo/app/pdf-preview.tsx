@@ -19,13 +19,13 @@ import { useTheme, useThemedStyles } from "@/context/ThemeContext";
 import { buildPdfViewerHtml, pdfPageKey } from "@/constants/pdfViewerHtml";
 import { API_BASE_URL } from "@/constants/api";
 import { bytesToBase64, loadSecurePdfBytes } from "@/services/securePdf";
-import { useApp } from "@/context/AppContext";
+import { useApp, hasPaidPlan } from "@/context/AppContext";
 
 export default function PdfPreviewScreen() {
   const { colors, gradients } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const { user, sessionToken } = useApp();
-  const isTrial = !!user?.isTrial;
+  const isPaid = hasPaidPlan(user);
 
   const params = useLocalSearchParams<{
     url: string;
@@ -71,7 +71,7 @@ export default function PdfPreviewScreen() {
   );
 
   useEffect(() => {
-    if (!uri || isTrial) {
+    if (!uri || !isPaid) {
       setReady(true);
       return;
     }
@@ -133,7 +133,7 @@ export default function PdfPreviewScreen() {
       cancelled = true;
       feedAbortRef.current = true;
     };
-  }, [uri, materialId, sessionToken, attempt, isTrial]);
+  }, [uri, materialId, sessionToken, attempt, isPaid]);
 
   useEffect(() => {
     if (!loading) return;
@@ -216,8 +216,8 @@ export default function PdfPreviewScreen() {
     }
   };
 
-  // PDF books are a Pro feature: trial users never download or render them.
-  if (isTrial) {
+  // PDF books are a Pro feature: non-Pro users never download or render them.
+  if (!isPaid) {
     return (
       <View style={[styles.flex, { paddingBottom: bottomPad }]}>
         <LinearGradient
@@ -241,10 +241,9 @@ export default function PdfPreviewScreen() {
         </LinearGradient>
         <View style={styles.center}>
           <Ionicons name="lock-closed-outline" size={40} color={colors.mutedForeground} />
-          <Text style={styles.errorTitle}>PDF locked for trial users</Text>
+          <Text style={styles.errorTitle}>PDF locked</Text>
           <Text style={styles.errorText}>
-            PDF books are available on the Pro plan. Request the Pro upgrade
-            from Settings to view them.
+            PDF books require an active Pro plan. Upgrade from Settings to view them.
           </Text>
           <TouchableOpacity
             style={styles.retryButton}

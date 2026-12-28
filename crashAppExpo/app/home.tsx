@@ -134,7 +134,7 @@ export default function HomeScreen() {
       });
       return;
     }
-    router.push({ pathname: "/register", params: { courseId: String(course.courseId) } });
+    router.push({ pathname: "/register", params: { courseId: String(course.courseId), plan: "pro" } });
   };
 
   const toggle = (courseId: number) => {

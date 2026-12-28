@@ -14,7 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { radii, shadows, type ThemePalette } from "@/constants/theme";
 import { medicalQuestions, allCourses } from "@/constants/data";
-import { useApp } from "@/context/AppContext";
+import { useApp, getEffectivePlanStatus } from "@/context/AppContext";
 import { useTheme, useThemedStyles } from "@/context/ThemeContext";
 import { ProgressBar } from "@/components/ProgressBar";
 import { ScoreRing } from "@/components/ScoreRing";
@@ -83,7 +83,10 @@ export default function ExerciseScreen() {
   }>();
   const course = allCourses.find((c) => c.id === Number(courseId)) || null;
   const { user, addTestResult, logout } = useApp();
-  const isTrial = !!user?.isTrial;
+  const planStatus = getEffectivePlanStatus(user);
+  const isPaid = planStatus === "paid";
+  const isTrial = planStatus === "trial";
+  const noAccess = !isPaid && !isTrial;
   const aiAllowed = user?.isAIAllowed !== false;
 
   const cId = Number(courseId);
@@ -131,6 +134,7 @@ export default function ExerciseScreen() {
 
   // ── Load question count on mount ─────────────────────────────────────────
   useEffect(() => {
+    if (noAccess) return;
     let mounted = true;
     (async () => {
       if (cId <= 0) {
@@ -174,7 +178,7 @@ export default function ExerciseScreen() {
     return () => {
       mounted = false;
     };
-  }, [cId]);
+  }, [cId, noAccess]);
 
   // ── Load the user's reading time for this exercise ──────────────────────
   useEffect(() => {
@@ -208,6 +212,7 @@ export default function ExerciseScreen() {
 
   // ── Fetch questions when exercise starts ─────────────────────────────────
   const fetchQuestions = useCallback(async () => {
+    if (noAccess) return;
     setPhase("loading-questions");
     setLoadError("");
     try {
@@ -246,10 +251,11 @@ export default function ExerciseScreen() {
       );
       setPhase("count");
     }
-  }, [cId, startN, endN]);
+  }, [cId, startN, endN, noAccess]);
 
   const resumeFromSaved = useCallback(
     async (saved: SavedProgress) => {
+      if (noAccess) return;
       setPhase("loading-questions");
       setLoadError("");
       let qs = saved.questions;
@@ -279,7 +285,7 @@ export default function ExerciseScreen() {
       setPhase("exercise");
       if (forceTrialLockAll) setShowPaywall(true);
     },
-    [cId, startN, endN]
+    [cId, startN, endN, noAccess]
   );
 
   // ── Auto-resume a saved exercise when reopening ──────────────────────────
@@ -392,6 +398,66 @@ export default function ExerciseScreen() {
     AsyncStorage.removeItem(PROGRESS_KEY(cId, startN, endN)).catch(() => {});
     router.replace("/(tabs)/dashboard");
   };
+
+  // ── Payment required screen (pending / expired / blocked) ────────────────
+  if (noAccess) {
+    return (
+      <View style={[styles.flex, { backgroundColor: colors.background }]}>
+        <LinearGradient
+          colors={[headerColor, headerColor + "CC"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.header}
+        >
+          <View style={styles.headerTopRow}>
+            <TouchableOpacity
+              style={styles.backButton}
+              onPress={() => router.back()}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="arrow-back" size={18} color={colors.white} />
+            </TouchableOpacity>
+            <View style={styles.headerTitleBlock}>
+              <Text style={styles.headerCourseTitle}>{headerCourseName}</Text>
+              <Text style={styles.headerQuestionCount}>Access locked</Text>
+            </View>
+          </View>
+        </LinearGradient>
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 28 }}>
+          <View style={styles.countIconCircle}>
+            <Ionicons name="lock-closed" size={48} color={headerColor} />
+          </View>
+          <Text style={styles.countTitle}>
+            {planStatus === "pending" ? "Payment Required" : planStatus === "expired" ? "Plan Expired" : "Subscription Inactive"}
+          </Text>
+          <Text style={[styles.countSubtitle, { textAlign: "center", marginBottom: 24 }]}>
+            {planStatus === "pending"
+              ? "Exercises unlock as soon as Stripe confirms your payment. Complete your checkout to start studying."
+              : planStatus === "expired"
+                ? "Your subscription has expired. Renew with Pro to continue this exercise."
+                : "An active subscription is required to access exercises."}
+          </Text>
+          {planStatus !== "blocked" && (
+            <TouchableOpacity
+              style={styles.blurUpgradeButton}
+              onPress={() =>
+                router.push({
+                  pathname: "/upgrade",
+                  params: cId > 0 ? { courseId: String(cId), courseName: headerCourseName } : {},
+                })
+              }
+              activeOpacity={0.9}
+            >
+              <Ionicons name="sparkles" size={16} color={colors.white} />
+              <Text style={styles.blurUpgradeText}>
+                {planStatus === "pending" ? "Complete Payment" : "Renew Pro"}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+    );
+  }
 
   // ── Count screen ─────────────────────────────────────────────────────────
   if (phase === "count" || phase === "loading-questions") {
@@ -707,7 +773,7 @@ const pct = Math.round((score / totalQ) * 100);
 
       {/* AI Tutor popup (read-only) */}
       <QuestionAiModal
-        visible={aiOpen}
+        visible={aiOpen && isPaid}
         questionText={q.question}
         options={q.options}
         correct={q.correct}
@@ -738,12 +804,14 @@ const pct = Math.round((score / totalQ) * 100);
               </Text>
             </View>
             <TouchableOpacity
-              style={[styles.aiButton, (isTrial || !aiAllowed) && styles.aiButtonLocked]}
+              style={[styles.aiButton, (!isPaid || !aiAllowed) && styles.aiButtonLocked]}
               onPress={() =>
-                isTrial
+                !isPaid
                   ? Alert.alert(
                       "Premium feature",
-                      "AI question explanations are available after upgrading from the trial."
+                      isTrial
+                        ? "AI question explanations are available after upgrading from the trial."
+                        : "AI question explanations require an active Pro subscription."
                     )
                   : aiAllowed
                     ? setAiOpen(true)
@@ -755,14 +823,14 @@ const pct = Math.round((score / totalQ) * 100);
               activeOpacity={0.85}
             >
               <Ionicons
-                name={isTrial || !aiAllowed ? "lock-closed" : "sparkles"}
+                name={!isPaid || !aiAllowed ? "lock-closed" : "sparkles"}
                 size={14}
-                color={isTrial || !aiAllowed ? colors.textSecondary : colors.brown}
+                color={!isPaid || !aiAllowed ? colors.textSecondary : colors.brown}
               />
               <Text
                 style={[
                   styles.aiButtonText,
-                  (isTrial || !aiAllowed) && styles.aiButtonTextLocked,
+                  (!isPaid || !aiAllowed) && styles.aiButtonTextLocked,
                 ]}
               >
                 Ask AI

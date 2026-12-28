@@ -312,6 +312,21 @@ namespace MdLabScience.Utility
                         NumberStyles.Integer,
                         CultureInfo.InvariantCulture,
                         out int durationDays);
+                    int.TryParse(
+                        (string?)metadata?["appUserId"],
+                        NumberStyles.Integer,
+                        CultureInfo.InvariantCulture,
+                        out int metaAppUserId);
+                    int.TryParse(
+                        (string?)metadata?["applicantId"],
+                        NumberStyles.Integer,
+                        CultureInfo.InvariantCulture,
+                        out int metaApplicantId);
+                    int.TryParse(
+                        (string?)metadata?["courseId"],
+                        NumberStyles.Integer,
+                        CultureInfo.InvariantCulture,
+                        out int metaCourseId);
 
                     return new StripePaymentIntentResult
                     {
@@ -328,6 +343,9 @@ namespace MdLabScience.Utility
                         IncludesAIAssistant = includesAI,
                         PreservesExistingCourses = preserveExistingCourses,
                         DurationDays = durationDays > 0 ? (int?)durationDays : null,
+                        MetadataAppUserId = metaAppUserId > 0 ? (int?)metaAppUserId : null,
+                        MetadataApplicantId = metaApplicantId > 0 ? (int?)metaApplicantId : null,
+                        MetadataCourseId = metaCourseId > 0 ? (int?)metaCourseId : null,
                         Message = succeeded ? null : "This payment wasn't completed."
                     };
                 }
@@ -490,5 +508,9 @@ namespace MdLabScience.Utility
         public bool PreservesExistingCourses { get; set; }
         // Access duration recorded in the PaymentIntent's metadata, if any.
         public int? DurationDays { get; set; }
+        // Server-recorded ownership / item ids from PaymentIntent metadata.
+        public int? MetadataAppUserId { get; set; }
+        public int? MetadataApplicantId { get; set; }
+        public int? MetadataCourseId { get; set; }
     }
 }

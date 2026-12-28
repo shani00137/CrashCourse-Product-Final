@@ -34,6 +34,8 @@ namespace MdLabScience.Controllers
         private bool IsAdmin =>
             string.Equals(User.FindFirst("UserType")?.Value, "Admin", StringComparison.OrdinalIgnoreCase);
 
+        private int CurrentAppUserId => AppUserAccess.CurrentAppUserId(User);
+
         [HttpPost]
         [Route("api/AppUser/GetAllUsers")]
         public async Task<IActionResult> GetAllUsers([FromBody] PaginationFilter filter)
@@ -161,6 +163,44 @@ namespace MdLabScience.Controllers
             String _response = "";
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
+                string cleanUserName = (value?.UserName ?? "").Trim();
+                if (value == null || value.ApplicantId <= 0 || string.IsNullOrWhiteSpace(cleanUserName) || string.IsNullOrEmpty(value.Password))
+                {
+                    return Ok(new { succeeded = false, appUserId = 0, applicantId = value?.ApplicantId ?? 0, userName = cleanUserName, message = "Applicant, username and password are required." });
+                }
+
+                var linkedApplicant = db.ApplicantsTbs.Where(x => x.ApplicantId == value.ApplicantId).FirstOrDefault();
+                if (linkedApplicant == null)
+                {
+                    return Ok(new { succeeded = false, appUserId = 0, applicantId = value.ApplicantId, userName = cleanUserName, message = "Applicant profile not found. Please register first." });
+                }
+
+                if (db.AppUserTbs.Any(x => x.UserName == cleanUserName))
+                {
+                    return Ok(new { succeeded = false, appUserId = 0, applicantId = value.ApplicantId, userName = cleanUserName, message = "This username is already taken. Please choose another username." });
+                }
+
+                if (!IsAdmin)
+                {
+                    // Self-registration may only create a login for a brand-new
+                    // pending/trial applicant row it just created (no hijacking
+                    // of existing users or admin-created paid applicants).
+                    string applicantPlan = AppUserAccess.GetPlanStatus(linkedApplicant, null);
+                    DateTime nowLocal = AppUserAccess.NowLocal();
+                    bool isFreshSelfRegistration = linkedApplicant.RegistrationDate.HasValue
+                        && Math.Abs((nowLocal - linkedApplicant.RegistrationDate.Value).TotalMinutes) <= 30;
+                    if (!isFreshSelfRegistration || (applicantPlan != AppUserAccess.Pending && applicantPlan != AppUserAccess.Trial))
+                    {
+                        return Ok(new { succeeded = false, appUserId = 0, applicantId = value.ApplicantId, userName = cleanUserName, message = "This applicant cannot be linked to a new login." });
+                    }
+
+                    if (db.AppUserTbs.Any(x => x.ApplicantId == value.ApplicantId))
+                    {
+                        return Ok(new { succeeded = false, appUserId = 0, applicantId = value.ApplicantId, userName = cleanUserName, message = "A login already exists for this applicant. Please sign in instead." });
+                    }
+                }
+
+                value.UserName = cleanUserName;
                 int MaxId = 1;
                 var GetMaxQuery = db.AppUserTbs.OrderByDescending(x => x.AppUserRecordId).Select(x => x.AppUserId).FirstOrDefault();
                 if (GetMaxQuery != 0)
@@ -230,10 +270,13 @@ namespace MdLabScience.Controllers
                     fullName = value.UserName ?? "-";
                 }
 
-                string subject = "New Trial Registration - " + (value.UserName ?? fullName);
+                bool isTrial = AppUserAccess.GetPlanStatus(applicant, null) == AppUserAccess.Trial;
+                string subject = (isTrial ? "New Trial Registration - " : "New Registration (Payment Pending) - ") + (value.UserName ?? fullName);
                 string body = EmailService.BuildInfoEmail(
-                    "New Trial Registration",
-                    "A new user just registered in the Crash Course app and starts a 5-day free trial.",
+                    isTrial ? "New Trial Registration" : "New Registration (Awaiting Payment)",
+                    isTrial
+                        ? "A new user just registered in the Crash Course app and starts a 5-day free trial."
+                        : "A new user created an account in the Crash Course app. Their paid plan is NOT active yet (0 days) and will unlock once payment is confirmed.",
                     new List<KeyValuePair<string, string>>
                     {
                         new KeyValuePair<string, string>("Name", fullName),
@@ -242,10 +285,11 @@ namespace MdLabScience.Controllers
                         new KeyValuePair<string, string>("Mobile", value.Mobile ?? "-"),
                         new KeyValuePair<string, string>("Address", value.Address ?? "-"),
                         new KeyValuePair<string, string>("Course", string.IsNullOrEmpty(courseName) ? "-" : courseName),
+                        new KeyValuePair<string, string>("Plan", isTrial ? "5-day trial" : "Unpaid / pending payment"),
                         new KeyValuePair<string, string>("App User Id", appUserId > 0 ? appUserId.ToString() : "-"),
                         new KeyValuePair<string, string>("Applicant Id", value.ApplicantId > 0 ? value.ApplicantId.ToString() : "-"),
-                        new KeyValuePair<string, string>("Trial Started", registeredOn.ToString("yyyy-MM-dd HH:mm")),
-                        new KeyValuePair<string, string>("Trial Expires", trialExpires.ToString("yyyy-MM-dd HH:mm")),
+                        new KeyValuePair<string, string>(isTrial ? "Trial Started" : "Registered On", registeredOn.ToString("yyyy-MM-dd HH:mm")),
+                        new KeyValuePair<string, string>(isTrial ? "Trial Expires" : "Paid Expiry", isTrial ? trialExpires.ToString("yyyy-MM-dd HH:mm") : "Not active yet"),
                     },
                     "This is an automatic notification from the Crash Course app.");
 
@@ -258,10 +302,14 @@ namespace MdLabScience.Controllers
         }
 
         [HttpGet]
-        [AllowAnonymous]
         [Route("api/AppUser/GetDetailOfUserById/{id}")]
         public IActionResult GetDetailOfUserById(int id)
         {
+            if (!IsAdmin && CurrentAppUserId != id)
+            {
+                return StatusCode(403, new { message = "You can only view your own account details." });
+            }
+
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
                 var appUser = db.AppUserTbs.Where(x => x.AppUserId == id).FirstOrDefault();
@@ -274,6 +322,9 @@ namespace MdLabScience.Controllers
                         courseId = 0,
                         courseName = "",
                         userName = "",
+                        planStatus = AppUserAccess.Blocked,
+                        isTrial = false,
+                        hasFullAccess = false,
                         message = "User not found"
                     });
                 }
@@ -295,6 +346,7 @@ namespace MdLabScience.Controllers
                     ? db.ApplicantsTbs.Where(x => x.ApplicantId == applicantId.Value).FirstOrDefault()
                     : null;
 
+                string planStatus = AppUserAccess.GetPlanStatus(applicant, appUser);
                 return Ok(new
                 {
                     appUserId = appUser.AppUserId,
@@ -307,7 +359,11 @@ namespace MdLabScience.Controllers
                     source = appUser.Source ?? "",
                     registrationDate = applicant != null ? applicant.RegistrationDate : (DateTime?)null,
                     expiryDate = applicant != null ? applicant.ExpiryDate : (DateTime?)null,
-                    isActive = applicant != null ? applicant.IsActive : (bool?)null
+                    isActive = applicant != null ? applicant.IsActive : (bool?)null,
+                    planStatus = planStatus,
+                    isTrial = planStatus == AppUserAccess.Trial,
+                    hasFullAccess = planStatus == AppUserAccess.Paid,
+                    isAIAllowed = appUser.IsAIAllowed
                 });
             }
         }
@@ -715,6 +771,10 @@ namespace MdLabScience.Controllers
         [Route("api/AppUser/ChangeAIAllowed")]
         public IActionResult ChangeAIAllowed([FromQuery] int appUserId, [FromQuery] bool isAIAllowed)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { succeeded = false, message = "Only administrators can change AI access." });
+            }
             try
             {
                 using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
@@ -746,6 +806,10 @@ namespace MdLabScience.Controllers
         [Route("api/AppUser/UpdateAppUser")]
         public IActionResult UpdateAppUser([FromBody] AppUserModel value)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { message = "Only administrators can update user accounts." });
+            }
             String _response = "";
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
@@ -765,6 +829,10 @@ namespace MdLabScience.Controllers
         [Route("api/AppUser/ChangePassword")]
         public IActionResult ChangePassword([FromBody] AppUserModel value)
         {
+            if (!IsAdmin && (value == null || CurrentAppUserId != value.AppUserId))
+            {
+                return StatusCode(403, new { message = "You can only change your own password." });
+            }
             String _response = "User not found.";
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
@@ -783,6 +851,10 @@ namespace MdLabScience.Controllers
         [Route("api/AppUser/DeleteUser/{id}")]
         public IActionResult DeleteUser(int id)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { message = "Only administrators can delete users." });
+            }
             String _response = "";
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
@@ -798,6 +870,10 @@ namespace MdLabScience.Controllers
         [Route("api/AppUser/ResetDeviceId/{id}")]
         public IActionResult ResetDeviceId(int id)
         {
+            if (!IsAdmin && CurrentAppUserId != id)
+            {
+                return StatusCode(403, new { message = "You can only reset your own device." });
+            }
             String _response = "";
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
@@ -816,6 +892,10 @@ namespace MdLabScience.Controllers
         [Route("api/AppUser/ChangeStatus/{id}")]
         public IActionResult ChangeStatus(int id)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { message = "Only administrators can change user status." });
+            }
             String _response = "";
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
@@ -844,6 +924,12 @@ namespace MdLabScience.Controllers
         [Route("api/AppUser/BlockUser/{id}")]
         public IActionResult BlockUser(int id)
         {
+            // Allowed for admins, and for the signed-in user themselves so the
+            // app's anti-cheat violation handler can suspend the current session.
+            if (!IsAdmin && CurrentAppUserId != id)
+            {
+                return StatusCode(403, new { succeeded = false, message = "You can only block your own account." });
+            }
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
                 var appUser = db.AppUserTbs.Where(x => x.AppUserId == id).FirstOrDefault();
@@ -870,6 +956,10 @@ namespace MdLabScience.Controllers
         [Route("api/AppUser/UnblockUser/{id}")]
         public IActionResult UnblockUser(int id)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { succeeded = false, message = "Only administrators can unblock users." });
+            }
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
                 var appUser = db.AppUserTbs.Where(x => x.AppUserId == id).FirstOrDefault();
@@ -891,49 +981,42 @@ namespace MdLabScience.Controllers
         [Route("api/AppUser/CheckAppUserStatus/{id}")]
         public bool CheckAppUserStatus(int id)
         {
-            bool _response = true;
+            if (!IsAdmin && CurrentAppUserId != id)
+            {
+                return false;
+            }
+
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
                 var Query = db.AppUserTbs.Where(x => x.AppUserId == id).FirstOrDefault();
-                if (Query != null)
+                if (Query == null || Query.Status != true)
                 {
-                    int ApplicantId = Query.ApplicantId;
-                    var ApplicantInformation = db.ApplicantsTbs.Where(x => x.ApplicantId == ApplicantId).FirstOrDefault();
-                    if (ApplicantInformation == null)
-                    {
-                        // No applicant row linked to this app user — nothing to
-                        // validate; treat the account as inactive rather than
-                        // throwing a NullReferenceException.
-                        return false;
-                    }
-                    bool CheckCourseExpiry = AppUserValidation.CheckCourseExpire(ApplicantInformation.RegistrationDate ?? default, ApplicantInformation.ExpiryDate ?? DateTime.MaxValue, ApplicantInformation.IsActive ?? false);
-                    if (CheckCourseExpiry == true)
-                    {
-                        // Reuse the already-tracked rows instead of re-querying
-                        // the same tables (which could return null).
-                        ApplicantInformation.IsActive = false;
-                        Query.Status = false;
-                        db.SaveChanges();
-
-                        _response = false;
-                    }
-                    if (ApplicantInformation.IsActive == false)
-                    {
-                        _response = false;
-                    }
-                    if (Query.Status == false)
-                    {
-                        _response = false;
-                    }
+                    // Force-logout only for explicitly blocked/suspended users.
+                    // Pending-payment and expired users stay signed in so they
+                    // can open the Upgrade screen and pay or renew.
+                    return false;
                 }
+
+                int ApplicantId = Query.ApplicantId;
+                var ApplicantInformation = db.ApplicantsTbs.Where(x => x.ApplicantId == ApplicantId).FirstOrDefault();
+                if (ApplicantInformation == null)
+                {
+                    return false;
+                }
+
+                string planStatus = AppUserAccess.GetPlanStatus(ApplicantInformation, Query);
+                return planStatus != AppUserAccess.Blocked;
             }
-            return _response;
         }
 
         [HttpPost]
         [Route("api/AppUser/UpdateToken")]
         public IActionResult UpdateToken([FromBody] AppUserModel value)
         {
+            if (!IsAdmin && (value == null || CurrentAppUserId != value.AppUserId))
+            {
+                return StatusCode(403, new { message = "You can only update your own device token." });
+            }
             String _response = "";
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {

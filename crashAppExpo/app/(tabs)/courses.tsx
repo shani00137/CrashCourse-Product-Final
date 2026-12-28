@@ -16,7 +16,7 @@ import { useRouter, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { radii, shadows, type ThemePalette } from "@/constants/theme";
 import { useTheme, useThemedStyles } from "@/context/ThemeContext";
-import { useApp } from "@/context/AppContext";
+import { useApp, getEffectivePlanStatus, planStatusFromDetail, type PlanStatus } from "@/context/AppContext";
 import {
   getApplicantCourses,
   getAllExercises,
@@ -58,6 +58,12 @@ export default function CoursesScreen() {
   /** The course whose exercises are open — one open at a time. */
   const [selectedId, setSelectedId] = useState(0);
   const [userDetail, setUserDetail] = useState<UserDetailInfo | null>(null);
+  const planStatus: PlanStatus = userDetail
+    ? planStatusFromDetail(userDetail)
+    : getEffectivePlanStatus(user);
+  const isPaid = planStatus === "paid";
+  const isTrial = planStatus === "trial";
+  const noAccess = !isPaid && !isTrial;
   /** Exercises tagged with the course they belong to, to avoid a stale list. */
   const [exercises, setExercises] = useState<{
     courseId: number;
@@ -154,8 +160,8 @@ export default function CoursesScreen() {
   // Exercises always follow the selected course: tapping another course card
   // swaps the list underneath it.
   useEffect(() => {
-    if (selectedId <= 0) {
-      setExercises({ courseId: 0, list: [] });
+    if (selectedId <= 0 || noAccess) {
+      setExercises({ courseId: selectedId, list: [] });
       setExercisesLoading(false);
       setExerciseError("");
       return;
@@ -179,7 +185,7 @@ export default function CoursesScreen() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, exerciseRefresh]);
+  }, [selectedId, exerciseRefresh, noAccess]);
 
   const handleRefresh = () => {
     if (refreshing) return;
@@ -193,8 +199,10 @@ export default function CoursesScreen() {
     [courses, selectedId]
   );
   const courseId = selectedId;
-  const isTrial = !!user?.isTrial;
   const TRIAL_QUESTION_PREVIEW = 10;
+  const materialsLockText = isTrial
+    ? "Course materials are disabled on the 5-day trial. Upgrade to Pro to view them."
+    : "Course materials require an active Pro subscription. Complete payment or renew to view them.";
 
   // Row lookup: courseId_start_end → totalSeconds
   const readingMap = useMemo(() => {
@@ -219,11 +227,8 @@ export default function CoursesScreen() {
   };
 
   const openMaterialPicker = async (course: ApplicantCourse) => {
-    if (isTrial) {
-      Alert.alert(
-        "Materials locked",
-        "Course materials are disabled on the 5-day trial. Request the Pro upgrade from Settings to view them."
-      );
+    if (!isPaid) {
+      Alert.alert("Materials locked", materialsLockText);
       return;
     }
     const cid = course.courseId;
@@ -255,11 +260,8 @@ export default function CoursesScreen() {
   };
 
   const openPdf = (item: CourseMaterialInfo) => {
-    if (isTrial) {
-      Alert.alert(
-        "Materials locked",
-        "Course materials are disabled on the 5-day trial. Request the Pro upgrade from Settings to view them."
-      );
+    if (!isPaid) {
+      Alert.alert("Materials locked", materialsLockText);
       setMaterialSheet(false);
       return;
     }
@@ -280,11 +282,8 @@ export default function CoursesScreen() {
   // Video / Audio: resolve a playable source (preferring the presigned R2 URL)
   // and hand it to the dedicated full-control media player screens.
   const openMedia = async (item: CourseMaterialInfo, category: MaterialCategory) => {
-    if (isTrial) {
-      Alert.alert(
-        "Materials locked",
-        "Course materials are disabled on the 5-day trial. Request the Pro upgrade from Settings to view them."
-      );
+    if (!isPaid) {
+      Alert.alert("Materials locked", materialsLockText);
       setMaterialSheet(false);
       return;
     }
@@ -379,7 +378,7 @@ export default function CoursesScreen() {
               `${courseId ?? 0}_${exercise.startFrom ?? 0}_${exercise.endFrom ?? 0}`
             ] ?? 0;
           const isFirstTwo = index < 2;
-          const locked = isTrial && !isFirstTwo;
+          const locked = isTrial ? !isFirstTwo : !isPaid;
           return (
             <TouchableOpacity
               key={exercise.exerciseRecordId}
@@ -494,17 +493,17 @@ export default function CoursesScreen() {
             />
           )}
           <TouchableOpacity
-            style={[styles.pdfButton, isTrial && styles.pdfButtonLocked]}
+            style={[styles.pdfButton, !isPaid && styles.pdfButtonLocked]}
             onPress={() => openMaterialPicker(c)}
             activeOpacity={0.85}
           >
             <Ionicons
-              name={isTrial ? "lock-closed" : "albums-outline"}
+              name={!isPaid ? "lock-closed" : "albums-outline"}
               size={20}
-              color={isTrial ? colors.mutedForeground : colors.primary}
+              color={!isPaid ? colors.mutedForeground : colors.primary}
             />
             <Text
-              style={[styles.pdfButtonText, isTrial && styles.pdfButtonTextLocked]}
+              style={[styles.pdfButtonText, !isPaid && styles.pdfButtonTextLocked]}
             >
               Material
             </Text>
@@ -597,16 +596,61 @@ export default function CoursesScreen() {
           {courses.length === 0 ? (
             <View style={styles.center}>
               <Ionicons
-                name="school-outline"
+                name={noAccess ? "lock-closed-outline" : "school-outline"}
                 size={40}
                 color={colors.mutedForeground}
               />
-              <Text style={styles.errorTitle}>No course registered</Text>
-              <Text style={styles.centerText}>
-                {user?.appUserId
-                  ? "Your profile doesn't have a course yet."
-                  : "Sign in to see your enrolled courses."}
-              </Text>
+              {noAccess ? (
+                <>
+                  <Text style={styles.errorTitle}>
+                    {planStatus === "pending"
+                      ? "Payment pending"
+                      : planStatus === "expired"
+                        ? "Plan expired"
+                        : "Access locked"}
+                  </Text>
+                  <Text style={styles.centerText}>
+                    {planStatus === "pending"
+                      ? "Your Pro access unlocks after Stripe confirms your payment. Complete your checkout below to start learning."
+                      : planStatus === "expired"
+                        ? "Your plan has expired. Renew with Pro to restore access to your courses and exercises."
+                        : "Your subscription is not active. Subscribe to unlock courses."}
+                  </Text>
+                  {planStatus !== "blocked" && (
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: colors.primary,
+                        paddingHorizontal: 20,
+                        paddingVertical: 12,
+                        borderRadius: radii.md,
+                        marginTop: 16,
+                      }}
+                      onPress={() =>
+                        router.push({
+                          pathname: "/upgrade",
+                          params: (user?.courseId ?? 0) > 0
+                            ? { courseId: String(user?.courseId), courseName: user?.courseName ?? "" }
+                            : {},
+                        })
+                      }
+                      activeOpacity={0.85}
+                    >
+                      <Text style={{ color: colors.white, fontWeight: "700" }}>
+                        {planStatus === "pending" ? "Complete Payment" : "Subscribe / Renew"}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Text style={styles.errorTitle}>No course registered</Text>
+                  <Text style={styles.centerText}>
+                    {user?.appUserId
+                      ? "Your profile doesn't have a course yet."
+                      : "Sign in to see your enrolled courses."}
+                  </Text>
+                </>
+              )}
             </View>
           ) : (
             <>

@@ -17,5 +17,7 @@ namespace HotelManagement.Models
         public object Address { get; set; }
         public int ApplicantId { get; set; }
         public bool? IsAIAllowed { get; set; }
+        public string? PlanStatus { get; set; }
+        public bool? IsTrial { get; set; }
     }
 }

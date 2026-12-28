@@ -14,7 +14,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { radii, shadows, type ThemePalette } from "@/constants/theme";
-import { useApp } from "@/context/AppContext";
+import { useApp, getEffectivePlanStatus } from "@/context/AppContext";
 import { useTheme, useThemedStyles } from "@/context/ThemeContext";
 import {
   getUserTests,
@@ -126,7 +126,12 @@ export default function TestScreen() {
   const appUserId = user?.appUserId ?? 0;
   const applicantId = user?.applicantId ?? 0;
   const courseId = user?.courseId ?? 0;
-  const isTrial = !!user?.isTrial;
+  const planStatus = getEffectivePlanStatus(user);
+  const isPaid = planStatus === "paid";
+  const isTrial = planStatus === "trial";
+  const testLockMessage = isTrial
+    ? "Tests are disabled on the 5-day trial. Upgrade to Pro from Settings to create and take tests."
+    : "Tests require an active Pro subscription. Complete payment or renew to create and take tests.";
 
   const loadTests = useCallback(async () => {
     if (!appUserId) return;
@@ -203,10 +208,10 @@ export default function TestScreen() {
 
   const openTest = useCallback(
     async (test: UserTestInfo, isCompleted: boolean) => {
-      if (isTrial) {
+      if (!isPaid) {
         notify(
           "Test locked",
-          "Tests are disabled on the 5-day trial. Request the Pro upgrade from Settings to take tests.",
+          testLockMessage,
           { icon: "lock-closed-outline" }
         );
         return;
@@ -243,7 +248,7 @@ export default function TestScreen() {
         notify("Error", e instanceof Error ? e.message : String(e), { icon: "alert-circle-outline", tone: "danger" });
       }
     },
-    [isTrial, notify]
+    [isPaid, testLockMessage, notify]
   );
 
   const handleCreate = useCallback(async () => {
@@ -251,10 +256,10 @@ export default function TestScreen() {
       notify("Missing details", "Log in with a registered course to create a test.", { icon: "person-circle-outline" });
       return;
     }
-    if (isTrial) {
+    if (!isPaid) {
       notify(
         "Test locked",
-        "Tests are disabled on the 5-day trial. Request the Pro upgrade from Settings to take tests.",
+        testLockMessage,
         { icon: "lock-closed-outline" }
       );
       return;
@@ -263,7 +268,7 @@ export default function TestScreen() {
     setCreateMode(null);
     setDifficulty("Medium");
     setCreateDialog(true);
-  }, [courseId, isTrial]);
+  }, [courseId, isPaid, testLockMessage]);
 
   const selectMode = useCallback((mode: CreateMode) => {
     setCreateMode(mode);
@@ -293,10 +298,10 @@ export default function TestScreen() {
       notify("Missing details", "Log in with a registered course to create a test.", { icon: "person-circle-outline" });
       return;
     }
-    if (isTrial) {
+    if (!isPaid) {
       notify(
         "Test locked",
-        "Tests are disabled on the 5-day trial. Request the Pro upgrade from Settings to take tests.",
+        testLockMessage,
         { icon: "lock-closed-outline" }
       );
       return;
@@ -348,7 +353,7 @@ export default function TestScreen() {
     } finally {
       setCreating(false);
     }
-  }, [questionCount, createMode, difficulty, courseId, appUserId, user, isTrial, tests.length, loadTests, openTest]);
+  }, [questionCount, createMode, difficulty, courseId, appUserId, user, isPaid, testLockMessage, tests.length, loadTests, openTest]);
 
   const pickOption = useCallback(
     (idx: number) => {
@@ -482,20 +487,23 @@ export default function TestScreen() {
             </View>
           ) : null}
 
-          {isTrial ? (
+          {!isPaid ? (
             <View style={styles.emptyBox}>
               <Ionicons name="lock-closed-outline" size={32} color={colors.mutedForeground} />
-              <Text style={styles.emptyTitle}>Tests disabled on trial</Text>
-              <Text style={styles.emptyText}>
-                Taking tests is a Pro feature. Request the Pro upgrade from
-                Settings to create and take tests.
+              <Text style={styles.emptyTitle}>
+                {isTrial ? "Tests disabled on trial" : "Tests locked"}
               </Text>
+              <Text style={styles.emptyText}>{testLockMessage}</Text>
               <TouchableOpacity
                 style={styles.retryButton}
-                onPress={() => router.push("/(tabs)/settings")}
+                onPress={() =>
+                  router.push(isTrial ? "/(tabs)/settings" : "/upgrade")
+                }
                 activeOpacity={0.9}
               >
-                <Text style={styles.retryButtonText}>Go to Settings</Text>
+                <Text style={styles.retryButtonText}>
+                  {isTrial ? "Go to Settings" : "Complete Payment / Upgrade"}
+                </Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -576,7 +584,7 @@ export default function TestScreen() {
           </View>
         )}
 
-        {canCreate && !isTrial && (
+        {canCreate && isPaid && (
           <TouchableOpacity
             style={[styles.fab, creating && styles.fabDisabled]}
             onPress={handleCreate}

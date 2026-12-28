@@ -33,7 +33,7 @@ export default function RegisterScreen() {
   const { login } = useApp();
   // When the user picks a course on the public home page we arrive here with
   // ?courseId=…; pre-select it once the course list has loaded.
-  const params = useLocalSearchParams<{ courseId?: string }>();
+  const params = useLocalSearchParams<{ courseId?: string; plan?: string }>();
   const preselectedCourseId = Number(params.courseId) || 0;
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -48,7 +48,7 @@ export default function RegisterScreen() {
   const [courseName, setCourseName] = useState("");
   // Trial vs Pro choice. Pro sends the user to the payment screen after the
   // account is created; Trial goes straight to the dashboard.
-  const [plan, setPlan] = useState<"trial" | "pro">("trial");
+  const [plan, setPlan] = useState<"trial" | "pro">(params.plan === "pro" ? "pro" : "trial");
   const [durationDays, setDurationDays] = useState<30 | 45 | 60 | 90>(30);
 
   const [courses, setCourses] = useState<CourseInfo[]>([]);
@@ -166,7 +166,7 @@ const filteredCourses = courses.filter((c) => {
     setError("");
     setLoading(true);
     try {
-      const { applicantId, appUserId } = await registerApplicantWithAppUser({
+      const { applicantId, appUserId, expiryDate } = await registerApplicantWithAppUser({
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         mobile: mobile.trim(),
@@ -180,6 +180,7 @@ const filteredCourses = courses.filter((c) => {
         countryId: countryId as number,
         applyForCountry: 0,
         durationDays,
+        planType: plan,
       });
 
       let token = "";
@@ -193,6 +194,7 @@ const filteredCourses = courses.filter((c) => {
         // Registration succeeded; continue without a token on login failure.
       }
 
+      const isTrialPlan = plan === "trial";
       login(
         {
           name: `${firstName.trim()} ${lastName.trim()}`,
@@ -200,7 +202,12 @@ const filteredCourses = courses.filter((c) => {
           applicantId,
           appUserId,
           courseId: courseId as number,
-          isTrial: true,
+          courseName,
+          isTrial: isTrialPlan,
+          planStatus: isTrialPlan ? "trial" : "pending",
+          planExpiry: isTrialPlan
+            ? (expiryDate ? expiryDate.slice(0, 10) : undefined)
+            : undefined,
           username: userName.trim(),
           email: email.trim(),
           phone: mobile.trim(),

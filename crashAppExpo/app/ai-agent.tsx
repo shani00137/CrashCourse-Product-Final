@@ -18,7 +18,7 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { radii, shadows, type ThemePalette } from "@/constants/theme";
 import { useTheme, useThemedStyles } from "@/context/ThemeContext";
 import { RichText } from "@/components/RichText";
-import { useApp } from "@/context/AppContext";
+import { useApp, hasPaidPlan } from "@/context/AppContext";
 import { resolveDomain, isRelevant, outOfScopeMessage, inScopeDefault, type AiDomain } from "@/utils/aiTutor";
 
 interface Message {
@@ -178,7 +178,7 @@ export default function AIAgentScreen() {
   const formatTime = (date: Date) =>
     date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-  const isTrial = !!user?.isTrial;
+  const isPaid = hasPaidPlan(user);
 
   if (user && user.isAIAllowed === false) {
     return (
@@ -225,7 +225,7 @@ export default function AIAgentScreen() {
     );
   }
 
-  if (isTrial) {
+  if (!isPaid) {
     return (
       <KeyboardAvoidingView
         style={styles.flex}
@@ -263,8 +263,8 @@ export default function AIAgentScreen() {
           </View>
           <Text style={styles.lockedTitle}>AI Assistant is premium</Text>
           <Text style={styles.lockedText}>
-            Your 5-day trial doesn't include the AI Medical Tutor. Upgrade to
-            unlock chat, per-question explanations, and AI test generation.
+            An active Pro subscription is required for the AI Medical Tutor.
+            Upgrade to unlock chat, per-question explanations, and AI test generation.
           </Text>
         </View>
       </KeyboardAvoidingView>

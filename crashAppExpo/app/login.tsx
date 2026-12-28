@@ -17,11 +17,10 @@ import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import { radii, shadows, type ThemePalette } from "@/constants/theme";
 import { useTheme, useThemedStyles } from "@/context/ThemeContext";
-import { useApp } from "@/context/AppContext";
+import { useApp, planStatusFromDetail, normalizePlanStatus, type PlanStatus } from "@/context/AppContext";
 import {
   loginAppUser,
   getUserDetailById,
-  isTrialByDates,
 } from "@/services/api";
 
 const logoSource = require("@/assets/logo/logo.jpg");
@@ -52,7 +51,9 @@ export default function LoginScreen() {
       });
       let courseId: number | undefined;
       let courseName: string | undefined;
-      let isTrial = false;
+      let planStatus: PlanStatus =
+        normalizePlanStatus(result.planStatus) ?? (result.isTrial ? "trial" : "paid");
+      let planExpiry: string | undefined;
       try {
         const detail = result.appUserId
           ? await getUserDetailById(result.appUserId)
@@ -62,11 +63,13 @@ export default function LoginScreen() {
           courseName = detail.courseName;
         }
         if (detail) {
-          isTrial = isTrialByDates(detail.registrationDate, detail.expiryDate);
+          planStatus = planStatusFromDetail(detail);
+          if (detail.expiryDate) planExpiry = detail.expiryDate.slice(0, 10);
         }
       } catch {
         // Course details are a nice-to-have; login still succeeds without them.
       }
+      const isTrial = planStatus === "trial";
 login(
         {
           name: result.name || username.trim(),
@@ -76,6 +79,8 @@ login(
           courseId,
           courseName,
           isTrial,
+          planStatus,
+          planExpiry,
           username: result.username || username.trim(),
           email: result.email || "",
           phone: result.mobile || "",

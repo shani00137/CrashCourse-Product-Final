@@ -32,10 +32,17 @@ namespace MdLabScience.Controllers
             _configuration = configuration;
         }
 
+        private bool IsAdmin => AppUserAccess.IsAdmin(User);
+        private int CurrentAppUserId => AppUserAccess.CurrentAppUserId(User);
+
         [HttpPost]
         [Route("api/TakeTest/PrepareTest")]
         public IActionResult PrepareTest([FromBody] AppUserTestModel value)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { succeeded = false, message = "Only administrators can assign tests." });
+            }
             String _response = "";
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
@@ -319,6 +326,10 @@ namespace MdLabScience.Controllers
         [Route("api/TakeTest/GetUserTests/{AppUserId}")]
         public IActionResult GetUserTests(int AppUserId)
         {
+            if (!IsAdmin && CurrentAppUserId != AppUserId)
+            {
+                return StatusCode(403, new { message = "You can only view your own tests." });
+            }
             List<AppUserTestModel> list = new List<AppUserTestModel>();
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
@@ -384,6 +395,21 @@ namespace MdLabScience.Controllers
                 if (appUserTest == null)
                 {
                     return Ok(new { succeeded = false, message = "Test not found." });
+                }
+
+                if (!IsAdmin)
+                {
+                    var currentUser = db.AppUserTbs.Where(x => x.AppUserId == CurrentAppUserId).FirstOrDefault();
+                    if (currentUser == null || currentUser.ApplicantId != appUserTest.ApplicantId)
+                    {
+                        return Ok(new { succeeded = false, message = "You are not allowed to open this test." });
+                    }
+                    var ownerApplicant = db.ApplicantsTbs.Where(x => x.ApplicantId == currentUser.ApplicantId).FirstOrDefault();
+                    string planStatus = AppUserAccess.GetPlanStatus(ownerApplicant, currentUser);
+                    if (planStatus != AppUserAccess.Paid && planStatus != AppUserAccess.Trial)
+                    {
+                        return Ok(new { succeeded = false, message = "An active subscription is required to take tests. Please upgrade." });
+                    }
                 }
 
                 if (appUserTest.TestStartTime == null)
@@ -685,6 +711,16 @@ ORDER BY o.TestQuestionOptionId";
             int RightAnswers = 0;
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
+                if (!IsAdmin)
+                {
+                    var currentUser = db.AppUserTbs.Where(x => x.AppUserId == CurrentAppUserId).FirstOrDefault();
+                    var ownerTest = db.AppUserTestTbs.Where(x => x.TestId == testId).FirstOrDefault();
+                    if (currentUser == null || ownerTest == null || ownerTest.ApplicantId != currentUser.ApplicantId)
+                    {
+                        return StatusCode(403, new { message = "You are not allowed to save this test." });
+                    }
+                }
+
                 var GetResult = db.TestQuestionOptionTbs.Where(x => x.TestId == testId).ToList();
                 var GroupByQuestions = (from c in GetResult
                                         group c by c.QuestionId
@@ -753,6 +789,11 @@ ORDER BY o.TestQuestionOptionId";
                     return BadRequest(new { succeeded = false, message = "Course is required.", testId = 0 });
                 }
 
+                if (!IsAdmin && CurrentAppUserId != value.AppUserId)
+                {
+                    return StatusCode(403, new { succeeded = false, message = "You can only create tests for your own account.", testId = 0 });
+                }
+
                 string mode = string.IsNullOrWhiteSpace(value.Mode) ? "random" : value.Mode.ToLowerInvariant();
                 int maxQuestions = mode == "ai" ? 20 : 150;
                 int count = Math.Clamp(value.Questions < 1 ? 20 : value.Questions, 1, maxQuestions);
@@ -766,13 +807,26 @@ ORDER BY o.TestQuestionOptionId";
                     if (appUser != null && appUser.ApplicantId > 0)
                     {
                         var applicant = db.ApplicantsTbs.Where(x => x.ApplicantId == appUser.ApplicantId).FirstOrDefault();
-                        if (applicant != null && applicant.RegistrationDate.HasValue && applicant.ExpiryDate.HasValue)
+                        string planStatus = AppUserAccess.GetPlanStatus(applicant, appUser);
+
+                        if (!IsAdmin)
                         {
-                            DateTime reg = applicant.RegistrationDate.Value;
-                            DateTime exp = applicant.ExpiryDate.Value;
-                            bool isTrial = exp > DateTime.Now && (exp - reg).TotalDays <= 6;
-                            if (isTrial)
+                            if (planStatus != AppUserAccess.Paid && planStatus != AppUserAccess.Trial)
                             {
+                                return Ok(new { succeeded = false, message = "An active subscription is required to create tests. Please complete payment or renew your plan.", testId = 0 });
+                            }
+
+                            if (!AppUserAccess.IsEnrolledInCourse(db, applicantId, value.CourseId))
+                            {
+                                return Ok(new { succeeded = false, message = "You are not enrolled in this course.", testId = 0 });
+                            }
+
+                            if (planStatus == AppUserAccess.Trial)
+                            {
+                                if (mode == "ai")
+                                {
+                                    return Ok(new { succeeded = false, message = "AI test generation is available on Pro.", testId = 0 });
+                                }
                                 int ExistingTests = db.AppUserTestTbs.Where(x => x.ApplicantId == appUser.ApplicantId).Count();
                                 if (ExistingTests >= 2)
                                 {
@@ -780,6 +834,10 @@ ORDER BY o.TestQuestionOptionId";
                                 }
                             }
                         }
+                    }
+                    else if (!IsAdmin)
+                    {
+                        return Ok(new { succeeded = false, message = "User not found.", testId = 0 });
                     }
 
                     string courseName = db.CourseTbs.Where(x => x.CourseId == value.CourseId).Select(x => x.CourseName).FirstOrDefault() ?? "";

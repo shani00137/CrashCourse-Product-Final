@@ -31,5 +31,6 @@ namespace MdLabScience.Models
         public int AppUserId { get; set; }
         public int Messages { get; set; }
         public CourseModel CourseMD { get; set; }
+        public string? PlanType { get; set; }
     }
 }

@@ -16,12 +16,11 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { radii, shadows, type ThemePalette } from "@/constants/theme";
 import { useTheme, useThemedStyles } from "@/context/ThemeContext";
-import { useApp } from "@/context/AppContext";
+import { useApp, getEffectivePlanStatus, planStatusFromDetail } from "@/context/AppContext";
 import {
   requestProUpgrade,
   getMyProRequest,
   getUserDetailById,
-  isTrialByDates,
 } from "@/services/api";
 import { Avatar } from "@/components/Avatar";
 import { Toggle } from "@/components/Toggle";
@@ -91,10 +90,24 @@ export default function SettingsScreen() {
         ]);
         if (cancelled) return;
         if (detail) {
-          const isTrial = isTrialByDates(detail.registrationDate, detail.expiryDate);
+          const planStatus = planStatusFromDetail(detail);
+          const isTrial = planStatus === "trial";
           const planExpiry = detail.expiryDate ? detail.expiryDate.slice(0, 10) : undefined;
-          if (isTrial !== user.isTrial || planExpiry !== user.planExpiry) {
-            updateUser({ isTrial, planExpiry });
+          if (
+            planStatus !== user.planStatus ||
+            isTrial !== user.isTrial ||
+            planExpiry !== user.planExpiry ||
+            (detail.courseId > 0 && detail.courseId !== user.courseId)
+          ) {
+            updateUser({
+              planStatus,
+              isTrial,
+              planExpiry,
+              ...(detail.courseId > 0
+                ? { courseId: detail.courseId, courseName: detail.courseName || user.courseName }
+                : {}),
+              ...(typeof detail.isAIAllowed === "boolean" ? { isAIAllowed: detail.isAIAllowed } : {}),
+            });
           }
         }
         setPendingRequest(myRequest?.status === "Pending");
@@ -164,6 +177,21 @@ export default function SettingsScreen() {
     router.replace("/login");
   };
 
+  const effectivePlanStatus = getEffectivePlanStatus(user);
+  const isPaid = effectivePlanStatus === "paid";
+  const isTrial = effectivePlanStatus === "trial";
+  const isPending = effectivePlanStatus === "pending";
+  const isExpired = effectivePlanStatus === "expired";
+  const planLabel = isPaid
+    ? "Pro"
+    : isTrial
+      ? "Trial"
+      : isPending
+        ? "Payment Pending"
+        : isExpired
+          ? "Expired"
+          : "Suspended";
+
   return (
     <KeyboardAvoidingView
       style={styles.flex}
@@ -199,9 +227,13 @@ export default function SettingsScreen() {
               <Text style={styles.userTypeText}>
                 {user?.isGuest
                   ? "Guest"
-                  : user?.isTrial
-                    ? "Trial · 5 days"
-                    : "Premium Student"}
+                  : isPending
+                    ? "Payment Pending"
+                    : isExpired
+                      ? "Plan Expired"
+                      : isTrial
+                        ? "Trial · 5 days"
+                        : "Premium Student"}
               </Text>
             </View>
           </View>
@@ -260,37 +292,48 @@ export default function SettingsScreen() {
                 <View
                   style={[
                     styles.planBadge,
-                    user.isTrial ? styles.planBadgeTrial : styles.planBadgePro,
+                    isPaid ? styles.planBadgePro : styles.planBadgeTrial,
                   ]}
                 >
                   <Ionicons
-                    name={user.isTrial ? "time-outline" : "diamond-outline"}
+                    name={isPaid ? "diamond-outline" : "time-outline"}
                     size={12}
                     color={colors.white}
                   />
-                  <Text style={styles.planBadgeText}>
-                    {user.isTrial ? "Trial" : "Pro"}
-                  </Text>
+                  <Text style={styles.planBadgeText}>{planLabel}</Text>
                 </View>
               </View>
               <Text style={styles.planSubtitle}>
-                {user.isTrial
+                {isTrial
                   ? "You're on the 5-day free trial. Subscribe to Pro with Google Pay or card, or ask the owner to approve an upgrade manually."
-                  : `Premium plan active${
-                      user.planExpiry ? ` until ${user.planExpiry}` : ""
-                    }.`}
+                  : isPending
+                    ? "Your payment has not been completed yet, so Pro access is locked. Complete secure Stripe checkout below to activate your plan."
+                    : isExpired
+                      ? "Your plan has expired. Renew below to restore full access to exercises and materials."
+                      : `Premium plan active${
+                          user.planExpiry ? ` until ${user.planExpiry}` : ""
+                        }.`}
               </Text>
-              {user.isTrial && (
+              {!isPaid && (
                 <TouchableOpacity
                   style={styles.planButton}
-                  onPress={() => router.push("/upgrade")}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/upgrade",
+                      params: isPending && (user.courseId ?? 0) > 0
+                        ? { courseId: String(user.courseId), courseName: user.courseName ?? "" }
+                        : {},
+                    })
+                  }
                   activeOpacity={0.85}
                 >
                   <Ionicons name="diamond-outline" size={16} color={colors.white} />
-                  <Text style={styles.planButtonText}>Subscribe to Pro</Text>
+                  <Text style={styles.planButtonText}>
+                    {isPending ? "Complete Payment" : isExpired ? "Renew Pro" : "Subscribe to Pro"}
+                  </Text>
                 </TouchableOpacity>
               )}
-              {user.isTrial && !pendingRequest && (
+              {!isPaid && !pendingRequest && (
                 <TouchableOpacity
                   style={[styles.planButton, styles.planButtonSecondary]}
                   onPress={() => {
@@ -305,7 +348,7 @@ export default function SettingsScreen() {
                   </Text>
                 </TouchableOpacity>
               )}
-              {user.isTrial && pendingRequest && (
+              {!isPaid && pendingRequest && (
                 <View style={styles.planPendingBox}>
                   <Ionicons name="hourglass-outline" size={16} color={colors.amber} />
                   <Text style={styles.planPendingText}>
@@ -421,7 +464,7 @@ export default function SettingsScreen() {
             <Text style={styles.planFieldLabel}>Current plan</Text>
             <TextInput
               style={[styles.planDateInput, styles.planDateInputDisabled]}
-              value={user?.isTrial ? "Trial" : "Pro"}
+              value={planLabel}
               editable={false}
             />
 

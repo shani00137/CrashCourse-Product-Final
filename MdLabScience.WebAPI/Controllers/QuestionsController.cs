@@ -43,6 +43,26 @@ namespace MdLabScience.Controllers
             _r2Storage = r2Storage;
         }
 
+        private bool IsAdmin => AppUserAccess.IsAdmin(User);
+        private int CurrentAppUserId => AppUserAccess.CurrentAppUserId(User);
+
+        private string GetExerciseAccess(MdLabScienceDbEntities db, int courseId)
+        {
+            if (IsAdmin) return AppUserAccess.Paid;
+            if (CurrentAppUserId <= 0 || courseId <= 0) return AppUserAccess.Blocked;
+
+            string planStatus = AppUserAccess.GetPlanStatusForAppUserId(db, CurrentAppUserId, out ApplicantsTb? applicant, out AppUserTb? _);
+            if (planStatus != AppUserAccess.Paid && planStatus != AppUserAccess.Trial)
+            {
+                return planStatus;
+            }
+            if (!AppUserAccess.IsEnrolledInCourse(db, applicant?.ApplicantId ?? 0, courseId))
+            {
+                return AppUserAccess.Pending;
+            }
+            return planStatus;
+        }
+
         // Rich-text editors upload images here first; the returned path is then
         // embedded in QuestionContent/Explanation as an <img src="..."> tag.
         [HttpPost]
@@ -1395,30 +1415,97 @@ Question to review (JSON):
         }
 
         [HttpGet]
-        [AllowAnonymous]
         [Route("api/Questions/GetExerciseQuestionCount/{courseId}")]
         public IActionResult GetExerciseQuestionCount(int courseId)
         {
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
+                string access = GetExerciseAccess(db, courseId);
+                if (access != AppUserAccess.Paid && access != AppUserAccess.Trial)
+                {
+                    return StatusCode(403, new { message = "Active trial or Pro access to this course is required." });
+                }
+
                 int count = db.QuestionsTBs.Where(x => x.CourseId == courseId).Count();
                 return Ok(new { courseId, questionCount = count });
             }
         }
 
         [HttpGet]
-        [AllowAnonymous]
         [Route("api/Questions/TakeExercise/{start},{end},{courseid}")]
         public IActionResult TakeExercise(int start, int end, int courseid)
         {
             var result = new List<object>();
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
+                string access = GetExerciseAccess(db, courseid);
+                if (access != AppUserAccess.Paid && access != AppUserAccess.Trial)
+                {
+                    return StatusCode(403, new { message = "Active trial or Pro access to this course is required. Please upgrade to continue." });
+                }
+
                 if (start > 0)
                 {
                     start = start - 1;
                 }
                 db.Database.SetCommandTimeout(TimeSpan.FromSeconds(180));
+
+                if (access == AppUserAccess.Trial)
+                {
+                    // Trial preview: only inside the first two 50-question blocks
+                    // (1..100), and at most 10 questions per request.
+                    const int trialMaxQuestionIndex = 100;
+                    const int trialMaxPerRequest = 10;
+                    int requestedCount = Math.Max(0, end - start);
+                    if (start < 0 || start >= trialMaxQuestionIndex || requestedCount <= 0)
+                    {
+                        return StatusCode(403, new { message = "Trial access is limited to the first two exercises." });
+                    }
+                    int trialTake = Math.Min(Math.Min(requestedCount, trialMaxPerRequest), trialMaxQuestionIndex - start);
+                    int skip = start;
+                    var trialQuery = (from c in db.QuestionsTBs
+                                      where c.CourseId == courseid
+                                      select new
+                                      {
+                                          QuestionId = c.QuestionId,
+                                          QuestionOptions = db.QuestionOptionsTbs.Where(x => x.QuestionId == c.QuestionId).ToList(),
+                                          QuestionContent = c.QuestionContent,
+                                          Explanation = c.Explanation
+                                      }).OrderBy(x => x.QuestionId).Skip(skip).Take(trialTake).ToList();
+                    foreach (var q in trialQuery)
+                    {
+                        int OpIndex = 1;
+                        int RightOption = 0;
+                        var options = new Dictionary<string, string>();
+                        foreach (var w in q.QuestionOptions)
+                        {
+                            options["Option" + OpIndex] = StripHTML(w.Options);
+                            if (w.IsRightAns == true)
+                            {
+                                RightOption = OpIndex;
+                            }
+                            OpIndex++;
+                        }
+                        result.Add(new
+                        {
+                            QuestionId = q.QuestionId,
+                            QuestionContent = SanitizeRichText(q.QuestionContent),
+                            RightOption,
+                            Option1 = GetOption(options, "Option1"),
+                            Option2 = GetOption(options, "Option2"),
+                            Option3 = GetOption(options, "Option3"),
+                            Option4 = GetOption(options, "Option4"),
+                            Option5 = GetOption(options, "Option5"),
+                            Option6 = GetOption(options, "Option6"),
+                            Option7 = GetOption(options, "Option7"),
+                            Option8 = GetOption(options, "Option8"),
+                            Explanation = "",
+                            isSelected = false
+                        });
+                    }
+                    return Ok(result);
+                }
+
                 var QuestionQuery = (from c in db.QuestionsTBs
                                      where c.CourseId == courseid
                                      select new
@@ -1465,12 +1552,27 @@ Question to review (JSON):
         }
 
         [HttpPost]
-        [AllowAnonymous]
         [Route("api/Questions/ExplainQuestion")]
         public async Task<IActionResult> ExplainQuestion([FromBody] ExplainQuestionRequest request)
         {
             try
             {
+                if (!IsAdmin)
+                {
+                    using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
+                    {
+                        if (CurrentAppUserId <= 0)
+                        {
+                            return Ok(new ExplainQuestionResponse { Succeeded = false, Message = "Please sign in to use AI explanations." });
+                        }
+                        string planStatus = AppUserAccess.GetPlanStatusForAppUserId(db, CurrentAppUserId, out ApplicantsTb? _, out AppUserTb? currentAppUser);
+                        if (planStatus != AppUserAccess.Paid || currentAppUser?.IsAIAllowed != true)
+                        {
+                            return Ok(new ExplainQuestionResponse { Succeeded = false, Message = "AI explanations are available on an active Pro plan with AI access enabled." });
+                        }
+                    }
+                }
+
                 string questionText = request?.Question?.Trim();
                 if (string.IsNullOrEmpty(questionText))
                 {

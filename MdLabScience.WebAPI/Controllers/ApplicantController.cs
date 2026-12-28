@@ -32,6 +32,9 @@ namespace MdLabScience.Controllers
             _configuration = configuration;
         }
 
+        private bool IsAdmin => AppUserAccess.IsAdmin(User);
+        private int CurrentAppUserId => AppUserAccess.CurrentAppUserId(User);
+
         [HttpPost]
         [Route("api/Applicant/GetAllApplicants")]
         public async Task<IActionResult> GetAllApplicants([FromBody] PaginationFilter filter)
@@ -298,30 +301,48 @@ namespace MdLabScience.Controllers
                     }
                     ApplicantsTb applicantsTb = new ApplicantsTb();
                     applicantsTb.ApplicantId = MaxId;
-                    applicantsTb.RegistrationNo = "MDS-" + Convert.ToDateTime(value.RegistrationDate).Year.ToString() + "-" + MaxId.ToString();
+                    bool isAdmin = IsAdmin;
+                    bool isTrialPlan = string.Equals(value.PlanType, "trial", StringComparison.OrdinalIgnoreCase);
+                    DateTime nowLocal = AppUserAccess.NowLocal();
+                    DateTime registrationDate = isAdmin
+                        ? (value.RegistrationDate == default ? nowLocal : value.RegistrationDate)
+                        : nowLocal;
+
+                    applicantsTb.RegistrationNo = "MDS-" + registrationDate.Year.ToString() + "-" + MaxId.ToString();
                     applicantsTb.FirstName = value.FirstName;
                     applicantsTb.LastName = value.LastName;
                     applicantsTb.Email = value.Email;
                     applicantsTb.Mobile = value.Mobile;
                     applicantsTb.OtherMobile = value.OtherMobile;
                     applicantsTb.Address = value.Address;
-                    applicantsTb.RegistrationDate = value.RegistrationDate;
-                    var durationDays = value.DurationDays;
-                    if (durationDays == 30 || durationDays == 45 || durationDays == 60 || durationDays == 90)
+                    applicantsTb.RegistrationDate = registrationDate;
+                    if (!isAdmin)
                     {
-                        applicantsTb.ExpiryDate = value.RegistrationDate == default
-                            ? DateTime.Now.AddDays(durationDays)
-                            : value.RegistrationDate.AddDays(durationDays);
-                    }
-                    else if (value.ExpiryDate != default)
-                    {
-                        applicantsTb.ExpiryDate = value.ExpiryDate;
+                        // Self-registration never trusts client expiry/duration:
+                        // only an explicit trial gets 5 days; Pro/Buy Now starts
+                        // unpaid at 0 days until Stripe or an admin activates it.
+                        applicantsTb.ExpiryDate = isTrialPlan ? nowLocal.AddDays(5) : nowLocal;
+                        applicantsTb.IsActive = isTrialPlan;
                     }
                     else
                     {
-                        applicantsTb.ExpiryDate = (value.RegistrationDate == default ? DateTime.Now : value.RegistrationDate).AddDays(30);
+                        var durationDays = value.DurationDays;
+                        if (durationDays == 30 || durationDays == 45 || durationDays == 60 || durationDays == 90)
+                        {
+                            applicantsTb.ExpiryDate = value.RegistrationDate == default
+                                ? nowLocal.AddDays(durationDays)
+                                : value.RegistrationDate.AddDays(durationDays);
+                        }
+                        else if (value.ExpiryDate != default)
+                        {
+                            applicantsTb.ExpiryDate = value.ExpiryDate;
+                        }
+                        else
+                        {
+                            applicantsTb.ExpiryDate = registrationDate.AddDays(30);
+                        }
+                        applicantsTb.IsActive = true;
                     }
-                    applicantsTb.IsActive = true;
                     var pendingStatusId = db.ApplicationStatusTbs
                         .Where(s => s.StatusName == "Pending")
                         .Select(s => (int?)s.ApplicationStatusId)
@@ -350,25 +371,28 @@ namespace MdLabScience.Controllers
                     }
                     db.ApplicantsTbs.Add(applicantsTb);
 
-                    ApplicantCourseSelectionTb course = new ApplicantCourseSelectionTb();
-                    course.ApplicantId = MaxId;
-                    course.CourseId = value.CourseId;
-                    // Numeric CourseCode copied from CourseTb so the selection
-                    // matches the admin panel's course code convention.
-                    if (value.CourseId > 0)
+                    if (isAdmin || (isTrialPlan && value.CourseId > 0))
                     {
-                        var selectedCourse = db.CourseTbs
-                            .Where(x => x.CourseId == value.CourseId)
-                            .FirstOrDefault();
-                        if (selectedCourse != null
-                            && !String.IsNullOrWhiteSpace(selectedCourse.CourseCode)
-                            && int.TryParse(selectedCourse.CourseCode, out int parsedCode))
+                        ApplicantCourseSelectionTb course = new ApplicantCourseSelectionTb();
+                        course.ApplicantId = MaxId;
+                        course.CourseId = value.CourseId;
+                        // Numeric CourseCode copied from CourseTb so the selection
+                        // matches the admin panel's course code convention.
+                        if (value.CourseId > 0)
                         {
-                            course.CourseCode = parsedCode;
+                            var selectedCourse = db.CourseTbs
+                                .Where(x => x.CourseId == value.CourseId)
+                                .FirstOrDefault();
+                            if (selectedCourse != null
+                                && !String.IsNullOrWhiteSpace(selectedCourse.CourseCode)
+                                && int.TryParse(selectedCourse.CourseCode, out int parsedCode))
+                            {
+                                course.CourseCode = parsedCode;
+                            }
                         }
+                        course.Date = registrationDate;
+                        db.ApplicantCourseSelectionTbs.Add(course);
                     }
-                    course.Date = value.RegistrationDate;
-                    db.ApplicantCourseSelectionTbs.Add(course);
 
                     DataFlowTransferTB dataFlowTransferTB = new DataFlowTransferTB();
                     dataFlowTransferTB.ApplicantId = MaxId;
@@ -383,7 +407,18 @@ namespace MdLabScience.Controllers
                     db.AdditionalDocumentTbs.Add(additionalDocumentTb);
 
                     db.SaveChanges();
-                    return Ok(new { succeeded = true, applicantId = MaxId, registrationNo = applicantsTb.RegistrationNo, message = "Save Successfully..!" });
+                    string savedPlanStatus = AppUserAccess.GetPlanStatus(applicantsTb, null);
+                    return Ok(new
+                    {
+                        succeeded = true,
+                        applicantId = MaxId,
+                        registrationNo = applicantsTb.RegistrationNo,
+                        expiryDate = applicantsTb.ExpiryDate,
+                        isActive = applicantsTb.IsActive,
+                        planStatus = savedPlanStatus,
+                        isTrial = savedPlanStatus == AppUserAccess.Trial,
+                        message = "Save Successfully..!"
+                    });
                 }
             }
             catch (Exception ex)
@@ -397,6 +432,10 @@ namespace MdLabScience.Controllers
         [Route("api/Applicant/UpdateApplicants")]
         public IActionResult UpdateApplicants([FromBody] ApplicantModel value)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { message = "Only administrators can update applicant plans." });
+            }
             String _response = "";
             try
             {
@@ -651,6 +690,10 @@ catch (Exception ex)
         [Route("api/Applicant/ChangeApplicantStatus/{id}")]
         public IActionResult ChangeApplicantStatus(int id)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { message = "Only administrators can change account status." });
+            }
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
                 var Query = db.ApplicantsTbs.Where(x => x.ApplicantId == id).FirstOrDefault();
@@ -722,6 +765,10 @@ catch (Exception ex)
         [Route("api/Applicant/SetApplicantStatus/{applicantId}/{statusId}")]
         public IActionResult SetApplicantStatus(int applicantId, int statusId, [FromBody] SetApplicantStatusMD body)
         {
+            if (!IsAdmin)
+            {
+                return StatusCode(403, new { succeeded = false, message = "Only administrators can change applicant status." });
+            }
             var reason = (body?.Reason ?? "").Trim();
             if (reason.Length < 10)
                 return BadRequest(new { succeeded = false, message = "A reason of at least 10 characters is required." });
@@ -823,14 +870,32 @@ IF NOT EXISTS (
         }
 
         [HttpGet]
-        [AllowAnonymous]
         [Route("api/Applicant/GetApplicantCourses/{id}")]
         public IActionResult GetApplicantCourses(int id)
         {
+            if (!IsAdmin && CurrentAppUserId != id)
+            {
+                return StatusCode(403, new { message = "You can only view your own courses." });
+            }
+
             using (MdLabScienceDbEntities db = new MdLabScienceDbEntities())
             {
-                int GetApplicantId = db.AppUserTbs.Where(x => x.AppUserId == id).Select(x => x.ApplicantId).FirstOrDefault();
+                var appUser = db.AppUserTbs.Where(x => x.AppUserId == id).FirstOrDefault();
+                if (appUser == null)
+                {
+                    return Ok(new List<object>());
+                }
 
+                int GetApplicantId = appUser.ApplicantId;
+                var applicant = db.ApplicantsTbs.Where(x => x.ApplicantId == GetApplicantId).FirstOrDefault();
+                string planStatus = AppUserAccess.GetPlanStatus(applicant, appUser);
+
+                if (planStatus != AppUserAccess.Paid && planStatus != AppUserAccess.Trial)
+                {
+                    return Ok(new List<object>());
+                }
+
+                bool isPaid = planStatus == AppUserAccess.Paid;
                 var Courses = (from c in db.ApplicantCourseSelectionTbs
                                join d in db.CourseTbs on c.CourseId equals d.CourseId
                                where c.ApplicantId == GetApplicantId
@@ -839,9 +904,9 @@ IF NOT EXISTS (
                                    c.CourseId,
                                    c.CourseCode,
                                    d.CourseName,
-                                   d.CourseUrl,
+                                   CourseUrl = isPaid ? d.CourseUrl : "",
                                    Questions = db.QuestionsTBs.Where(x => x.CourseId == c.CourseId).Count(),
-                                   CourseMaterial = db.CourseMaterialTbs.Where(x => x.CourseId == c.CourseId).ToList()
+                                   CourseMaterial = isPaid ? db.CourseMaterialTbs.Where(x => x.CourseId == c.CourseId).ToList() : new List<CourseMaterialTb>()
                                }).ToList();
                 return Ok(Courses);
             }
