@@ -26,10 +26,12 @@ export function planStatusFromDetail(detail: {
   planStatus?: string;
   registrationDate?: string;
   expiryDate?: string;
+  isPaymentComplete?: boolean;
 }): PlanStatus {
   const normalized = normalizePlanStatus(detail.planStatus);
   if (normalized) return normalized;
   if (isTrialByDates(detail.registrationDate, detail.expiryDate)) return "trial";
+  if (detail.isPaymentComplete === false) return "pending";
   const start = detail.registrationDate ? new Date(detail.registrationDate).getTime() : NaN;
   const end = detail.expiryDate ? new Date(detail.expiryDate).getTime() : NaN;
   if (!Number.isNaN(start) && !Number.isNaN(end)) {
@@ -55,11 +57,14 @@ export interface User {
   phone?: string;
   address?: string;
   isAIAllowed?: boolean;
+  isPaymentComplete?: boolean;
 }
 
 export function getEffectivePlanStatus(user: User | null | undefined): PlanStatus {
   if (!user) return "blocked";
-  return user.planStatus ?? (user.isTrial ? "trial" : "paid");
+  if (user.planStatus) return user.planStatus;
+  if (user.isPaymentComplete === false && !user.isTrial) return "pending";
+  return user.isTrial ? "trial" : "paid";
 }
 
 export function hasPaidPlan(user: User | null | undefined): boolean {
@@ -164,6 +169,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   ? { courseId: detail.courseId, courseName: detail.courseName || prev.courseName }
                   : {}),
                 ...(typeof detail.isAIAllowed === "boolean" ? { isAIAllowed: detail.isAIAllowed } : {}),
+                ...(typeof detail.isPaymentComplete === "boolean" ? { isPaymentComplete: detail.isPaymentComplete } : {}),
               };
               void persistSession(next, session.token || "");
               return next;

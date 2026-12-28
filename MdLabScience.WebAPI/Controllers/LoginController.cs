@@ -140,13 +140,14 @@ namespace MdLabScience.Controllers
                                      a.Email,
                                      c.LoginOn,
                                      c.IsAIAllowed,
+                                     c.IsPaymentComplete,
                                      a.RegistrationDate,
                                      a.ExpiryDate,
                                      a.IsActive
                                  }).FirstOrDefault();
                     if (query != null)
                     {
-                        string planStatus = AppUserAccess.GetPlanStatus(query.RegistrationDate, query.ExpiryDate, query.IsActive, query.Status);
+                        string planStatus = AppUserAccess.GetPlanStatus(query.RegistrationDate, query.ExpiryDate, query.IsActive, query.Status, null, query.IsPaymentComplete);
                         if (planStatus == AppUserAccess.Blocked)
                         {
                             LoginModelList.Add(new LoginModel
@@ -187,6 +188,7 @@ namespace MdLabScience.Controllers
                                 IsAIAllowed = query.IsAIAllowed,
                                 PlanStatus = planStatus,
                                 IsTrial = isTrial,
+                                IsPaymentComplete = query.IsPaymentComplete,
                                 UserToken = token
                             });
                         }
@@ -209,6 +211,7 @@ namespace MdLabScience.Controllers
                                 IsAIAllowed = query.IsAIAllowed,
                                 PlanStatus = planStatus,
                                 IsTrial = isTrial,
+                                IsPaymentComplete = query.IsPaymentComplete,
                                 UserToken = token
                             });
                         }

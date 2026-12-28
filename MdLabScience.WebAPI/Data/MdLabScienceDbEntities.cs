@@ -90,6 +90,7 @@ namespace MdLabScience.DbContext
             {
                 entity.HasKey(e => e.AppUserRecordId);
                 entity.ToTable("AppUserTb");
+                entity.Property(e => e.IsPaymentComplete).HasDefaultValue(true);
             });
             modelBuilder.Entity<AppUserTestDetailsTb>(entity =>
             {

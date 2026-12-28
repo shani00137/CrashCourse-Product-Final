@@ -30,9 +30,13 @@ import {
   getClientCourses,
   getClientSession,
   getClientUserDetail,
-  isTrialByDates,
-  loginClient
+  getPublicCourses,
+  isPaymentPending,
+  loginClient,
+  resolvePlanStatus,
+  updateClientSession
 } from "../../../../services/clientService";
+import { getCart, saveCart } from "../../../../services/clientCart";
 
 const PLAY_STORE_URL =
   "https://play.google.com/store/apps/details?id=com.onlinecrashcourse.app&pcampaignid=web_share";
@@ -65,14 +69,59 @@ function getAccountStatus(detail, loading) {
       ? { label: "Loading", tone: "bg-white/15 text-white" }
       : { label: "Unavailable", tone: "bg-rose-100 text-rose-700" };
   }
-  const expired = detail.expiryDate ? new Date(detail.expiryDate).getTime() <= Date.now() : false;
-  if (detail.status === false) return { label: "Blocked", tone: "bg-rose-100 text-rose-700" };
-  if (detail.isActive === false) return { label: "Inactive", tone: "bg-rose-100 text-rose-700" };
-  if (expired) return { label: "Expired", tone: "bg-rose-100 text-rose-700" };
-  if (isTrialByDates(detail.registrationDate, detail.expiryDate)) {
-    return { label: "Trial", tone: "bg-amber-100 text-amber-800" };
-  }
+  const planStatus = resolvePlanStatus(detail);
+  if (planStatus === "blocked") return { label: "Blocked", tone: "bg-rose-100 text-rose-700" };
+  if (planStatus === "pending") return { label: "Payment Pending", tone: "bg-amber-100 text-amber-800" };
+  if (planStatus === "trial") return { label: "Trial", tone: "bg-amber-100 text-amber-800" };
+  if (planStatus === "expired") return { label: "Expired", tone: "bg-rose-100 text-rose-700" };
+  if (detail.isActive === false) return { label: "Inactive", tone: "bg-amber-100 text-amber-800" };
   return { label: "Active", tone: "bg-emerald-100 text-emerald-700" };
+}
+
+async function preparePendingCart(preferredCourseId) {
+  const existing = getCart();
+  let publicCourses = [];
+  try {
+    publicCourses = await getPublicCourses();
+  } catch {
+    publicCourses = [];
+  }
+  const targetId = Number(preferredCourseId) || 0;
+  const preferred = publicCourses.find(c => c.courseId === targetId) || publicCourses[0] || null;
+  if (existing.length === 0) {
+    return preferred ? saveCart([preferred]) : [];
+  }
+  if (preferred && targetId > 0 && !existing.some(item => Number(item.courseId) === targetId)) {
+    return saveCart([
+      preferred,
+      ...existing.filter(item => Number(item.courseId) !== preferred.courseId)
+    ]);
+  }
+  return existing;
+}
+
+async function routeAfterPortalLogin(session, navigate) {
+  let detail = null;
+  try {
+    detail = await getClientUserDetail(session.appUserId);
+  } catch {
+    detail = null;
+  }
+  const info = detail ? { ...session, ...detail } : session;
+  if (isPaymentPending(info)) {
+    updateClientSession({
+      planStatus: "pending",
+      ...(typeof info.isPaymentComplete === "boolean"
+        ? { isPaymentComplete: info.isPaymentComplete }
+        : {})
+    });
+    const preferredId =
+      Number(session?.courseId) > 0 ? Number(session.courseId) : Number(detail?.courseId);
+    const cart = await preparePendingCart(preferredId);
+    navigate(cart.length > 0 ? "/store/checkout" : "/store", { replace: true });
+    return;
+  }
+  navigate("/store/account", { replace: true });
 }
 
 function InfoRow({ icon: Icon, label, value }) {
@@ -100,8 +149,29 @@ export function ClientLoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    if (!existingSession || !isPaymentPending(existingSession)) return;
+    let cancelled = false;
+    routeAfterPortalLogin(existingSession, navigate).catch(() => {
+      if (!cancelled) navigate("/store", { replace: true });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [existingSession, navigate]);
+
   if (existingSession) {
-    return <Navigate to="/store/account" replace />;
+    if (!isPaymentPending(existingSession)) {
+      return <Navigate to="/store/account" replace />;
+    }
+    return (
+      <section className="mx-auto max-w-md px-4 py-20 text-center">
+        <Loader2 size={28} className="mx-auto animate-spin text-[#C41E3A]" />
+        <p className="mt-3 text-sm font-semibold text-slate-700">
+          Payment is required to activate your account. Taking you to checkout...
+        </p>
+      </section>
+    );
   }
 
   const submit = async event => {
@@ -113,8 +183,8 @@ export function ClientLoginPage() {
     }
     setLoading(true);
     try {
-      await loginClient({ username, password });
-      navigate("/store/account", { replace: true });
+      const session = await loginClient({ username, password });
+      await routeAfterPortalLogin(session, navigate);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign in failed.");
     } finally {
@@ -235,6 +305,7 @@ export function ClientAccountPage() {
   const [courses, setCourses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [payLoading, setPayLoading] = useState(false);
 
   const appUserId = session?.appUserId || 0;
 
@@ -273,14 +344,36 @@ export function ClientAccountPage() {
   }
 
   const status = getAccountStatus(detail, loading);
-  const trial = detail ? isTrialByDates(detail.registrationDate, detail.expiryDate) : false;
-  const plan = detail ? (trial ? "5-day trial" : "Premium") : "—";
+  const planStatus = detail ? resolvePlanStatus(detail) : null;
+  const plan = !detail
+    ? "—"
+    : planStatus === "trial"
+      ? "5-day trial"
+      : planStatus === "pending"
+        ? "Pending payment"
+        : planStatus === "paid"
+          ? "Premium (Pro)"
+          : planStatus === "expired"
+            ? "Expired plan"
+            : "—";
   const remaining = detail ? daysLeft(detail.expiryDate) : null;
   const displayName = session.name || detail?.userName || "Student";
 
   const logout = () => {
     clearSession();
     navigate("/store", { replace: true });
+  };
+
+  const completePayment = async () => {
+    setPayLoading(true);
+    try {
+      const preferredId =
+        Number(detail?.courseId) > 0 ? Number(detail.courseId) : Number(session?.courseId);
+      const cart = await preparePendingCart(preferredId);
+      navigate(cart.length > 0 ? "/store/checkout" : "/store");
+    } finally {
+      setPayLoading(false);
+    }
   };
 
   return (
@@ -325,16 +418,57 @@ export function ClientAccountPage() {
           </div>
           <div className="rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur">
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-white/55">Expires</p>
-            <p className="mt-1 text-lg font-bold">{formatDate(detail?.expiryDate)}</p>
+            <p className="mt-1 text-lg font-bold">
+              {planStatus === "pending" ? "After payment" : formatDate(detail?.expiryDate)}
+            </p>
           </div>
           <div className="rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur">
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-white/55">Days left</p>
             <p className="mt-1 text-lg font-bold">
-              {remaining == null ? "—" : remaining > 0 ? `${remaining} days` : "Expired"}
+              {planStatus === "pending"
+                ? "Pending payment"
+                : remaining == null
+                  ? "—"
+                  : remaining > 0
+                    ? `${remaining} days`
+                    : "Expired"}
             </p>
           </div>
         </div>
       </div>
+
+      {detail && (isPaymentPending(detail) || planStatus === "expired") ? (
+        <div className="mt-5 flex flex-col gap-4 rounded-2xl border border-amber-200 bg-amber-50 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <CreditCard size={20} className="mt-0.5 flex-shrink-0 text-amber-700" />
+            <div>
+              <p className="text-sm font-bold text-amber-950">
+                {planStatus === "expired"
+                  ? "Your plan has expired"
+                  : "Payment required to activate your account"}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                {planStatus === "expired"
+                  ? "Complete payment to restore Pro access and keep your courses unlocked."
+                  : "Your registration is saved, but your account stays inactive until Stripe confirms your payment. Complete payment now to unlock full access."}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={completePayment}
+            disabled={payLoading}
+            className="inline-flex flex-shrink-0 items-center justify-center gap-2 rounded-xl bg-[#C41E3A] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#A0192F] disabled:opacity-60"
+          >
+            {payLoading ? <Loader2 size={16} className="animate-spin" /> : <CreditCard size={16} />}
+            {payLoading
+              ? "Preparing..."
+              : planStatus === "expired"
+                ? "Renew now"
+                : "Complete Payment Now"}
+          </button>
+        </div>
+      ) : null}
 
       {error ? (
         <div className="mt-5 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">

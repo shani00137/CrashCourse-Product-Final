@@ -32,13 +32,15 @@ import {
   confirmPayment,
   createPaymentIntent,
   getClientSession,
+  getClientUserDetail,
   getCountries,
   getPublicCourses,
   getStripe,
   getStripePlan,
   loginClient,
   registerClient,
-  resolveAssetUrl
+  resolveAssetUrl,
+  resolvePlanStatus
 } from "../../../../services/clientService";
 import {
   addToCart,
@@ -848,7 +850,8 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered, duratio
         courseId: primaryCourse.courseId,
         courseName: primaryCourse.courseName,
         courseCode: primaryCourse.courseCode,
-        durationDays
+        durationDays,
+        planType: "pro"
       });
       onRegistered(session);
     } catch (e) {
@@ -940,7 +943,7 @@ function RegisterForm({ cart, countries, countriesLoading, onRegistered, duratio
         </span>
       </div>
       <p className="text-center text-xs leading-relaxed text-slate-500">
-        Your account starts with a 5-day trial. Completing payment unlocks the course(s) in your cart.
+        Your account stays inactive until Stripe confirms your payment. Full Pro access starts only after payment is verified.
       </p>
     </form>
   );
@@ -1073,8 +1076,8 @@ function PaymentStep({ cart, session, durationDays, onSuccess, onUseAnotherAccou
             courseId: course.courseId,
             durationDays
           });
-          if (!enrolled.succeeded) {
-            throw new Error(enrolled.message || "We couldn't enroll you in the free course.");
+          if (!enrolled.succeeded || !enrolled.verified) {
+            throw new Error(enrolled.message || "We couldn't verify enrollment in the free course.");
           }
           continue;
         }
@@ -1110,11 +1113,30 @@ function PaymentStep({ cart, session, durationDays, onSuccess, onUseAnotherAccou
           courseId: course.courseId,
           durationDays
         });
-        if (!confirmed.succeeded) {
-          throw new Error(confirmed.message || "We couldn't confirm this payment. Please try again.");
+        if (!confirmed.succeeded || !confirmed.verified || confirmed.pending) {
+          throw new Error(
+            confirmed.message ||
+              "We couldn't verify this payment with Stripe yet. Your access remains locked until payment is confirmed."
+          );
         }
       }
-      onSuccess();
+      setProgress("Checking account activation...");
+      let detail = null;
+      try {
+        detail = await getClientUserDetail(session.appUserId);
+      } catch {
+        detail = null;
+      }
+      const finalPlanStatus =
+        detail?.planStatus ||
+        resolvePlanStatus(getClientSession()) ||
+        "pending";
+      if (finalPlanStatus !== "paid") {
+        throw new Error(
+          "Your payment has not activated full access yet. If you were charged, tap Refresh or contact support with your receipt — your account stays inactive until payment is confirmed."
+        );
+      }
+      onSuccess(detail || { planStatus: finalPlanStatus });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Payment failed. Please try again.");
     } finally {
@@ -1248,13 +1270,14 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
     setMode("register");
   };
 
-  const handlePaid = () => {
+  const handlePaid = detail => {
     const summary = {
       items: cart,
       durationDays,
       total: cartTotal(cart, durationDays),
       name: session?.name || session?.username || "",
       email: session?.email || "",
+      planStatus: detail?.planStatus || getClientSession()?.planStatus || "pending",
       paidAt: new Date().toISOString()
     };
     onPaid();
@@ -1440,7 +1463,7 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
             <div className="mt-4 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-[11px] text-slate-600">
               <p className="flex items-center gap-1.5"><ShieldCheck size={13} className="text-emerald-600" /> Secure Stripe payment</p>
               <p className="flex items-center gap-1.5"><Smartphone size={13} className="text-emerald-600" /> Course access in the mobile app</p>
-              <p className="flex items-center gap-1.5"><BadgeCheck size={13} className="text-emerald-600" /> 5-day trial starts after registration</p>
+              <p className="flex items-center gap-1.5"><BadgeCheck size={13} className="text-emerald-600" /> Access activates once Stripe confirms payment</p>
               {primaryCourse ? <p className="flex items-center gap-1.5"><BookOpen size={13} className="text-emerald-600" /> Registration course: {primaryCourse.courseName}</p> : null}
             </div>
           </div>
@@ -1453,9 +1476,32 @@ function CheckoutPage({ cart, onRemove, onPaid }) {
 function SuccessPage({ cart }) {
   const location = useLocation();
   const summary = location.state;
-  const items = Array.isArray(summary?.items) && summary.items.length > 0 ? summary.items : cart;
+  const items = Array.isArray(summary?.items) && summary.items.length > 0 ? summary.items : [];
   const duration = Number(summary?.durationDays) || 30;
   const total = summary?.total ?? cartTotal(items, duration);
+  const isPaid =
+    summary?.planStatus === "paid" && resolvePlanStatus({ planStatus: summary.planStatus }) === "paid";
+
+  if (!isPaid) {
+    return (
+      <section className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="overflow-hidden rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-xl shadow-slate-200/60">
+          <h1 className="text-2xl font-bold text-slate-900">Payment not confirmed yet</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            There is no confirmed payment on this page. Complete checkout to activate your access.
+          </p>
+          <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+            <Link to="/store/checkout" className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#C41E3A] px-5 py-3 text-sm font-bold text-white hover:bg-[#A0192F]">
+              Go to payment <ArrowRight size={16} />
+            </Link>
+            <Link to="/store" className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50">
+              Browse courses
+            </Link>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
@@ -1466,7 +1512,7 @@ function SuccessPage({ cart }) {
           </span>
           <h1 className="mt-5 text-3xl font-bold tracking-tight">Payment successful</h1>
           <p className="mt-2 text-sm text-emerald-50">
-            Thank you{summary?.name ? `, ${summary.name}` : ""}. Your course access is ready.
+            Thank you{summary?.name ? `, ${summary.name}` : ""}. Your payment is verified and full access is active.
           </p>
         </div>
         <div className="px-6 py-8 sm:px-10">
@@ -1498,8 +1544,11 @@ function SuccessPage({ cart }) {
             </p>
           ) : null}
           <div className="mt-7 flex flex-col gap-3 sm:flex-row">
-            <Link to="/store" className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#C41E3A] px-5 py-3 text-sm font-bold text-white hover:bg-[#A0192F]">
-              Browse more courses <ArrowRight size={16} />
+            <Link to="/store/account" className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#C41E3A] px-5 py-3 text-sm font-bold text-white hover:bg-[#A0192F]">
+              Go to my account <ArrowRight size={16} />
+            </Link>
+            <Link to="/store" className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50">
+              Browse more courses
             </Link>
           </div>
         </div>

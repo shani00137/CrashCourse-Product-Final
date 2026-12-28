@@ -52,7 +52,8 @@ namespace MdLabScience.Utility
                 applicant?.ExpiryDate,
                 applicant?.IsActive,
                 appUser?.Status,
-                nowLocal);
+                nowLocal,
+                appUser?.IsPaymentComplete);
         }
 
         public static string GetPlanStatus(
@@ -60,11 +61,35 @@ namespace MdLabScience.Utility
             DateTime? expiryDate,
             bool? applicantIsActive,
             bool? appUserStatus,
-            DateTime? nowLocal = null)
+            DateTime? nowLocal = null,
+            bool? isPaymentComplete = null)
         {
             if (appUserStatus == false)
             {
                 return Blocked;
+            }
+
+            DateTime now = nowLocal ?? NowLocal();
+
+            // An account whose payment has not been completed stays in Pending
+            // (payment option on login, inactive applicant) until a verified
+            // payment or an admin sets IsPaymentComplete. The only exception is
+            // an explicit, still-active 5-day trial window.
+            if (isPaymentComplete == false)
+            {
+                if (registrationDate.HasValue && expiryDate.HasValue)
+                {
+                    double trialSpanDays = (expiryDate.Value - registrationDate.Value).TotalDays;
+                    if (trialSpanDays >= (5.0 / 1440.0) && trialSpanDays <= 6)
+                    {
+                        if (now > expiryDate.Value)
+                        {
+                            return Expired;
+                        }
+                        return applicantIsActive == true ? Trial : Blocked;
+                    }
+                }
+                return Pending;
             }
 
             if (!registrationDate.HasValue || !expiryDate.HasValue)
@@ -85,7 +110,6 @@ namespace MdLabScience.Utility
                 return Pending;
             }
 
-            DateTime now = nowLocal ?? NowLocal();
             if (now > exp)
             {
                 return Expired;

@@ -297,6 +297,11 @@ export async function getActiveCourses(): Promise<CourseInfo[]> {
         isForMobile:
           typeof c.isForMobile === "boolean" ? c.isForMobile : undefined,
         saleRate: Number(c.saleRate) || 0,
+        discount: Number(c.discount) || 0,
+        price30Days: Number(c.price30Days) || 0,
+        price45Days: Number(c.price45Days) || 0,
+        price60Days: Number(c.price60Days) || 0,
+        price90Days: Number(c.price90Days) || 0,
         courseUrl: typeof c.courseUrl === "string" ? c.courseUrl : "",
         coursePhotoUrl: photo,
       };
@@ -447,6 +452,7 @@ export interface LoginResult {
   isAIAllowed: boolean;
   planStatus?: string;
   isTrial?: boolean;
+  isPaymentComplete?: boolean;
 }
 
 /**
@@ -502,6 +508,7 @@ export async function loginAppUser({
     isAIAllowed: row.isAIAllowed !== false,
     planStatus: typeof row.planStatus === "string" ? row.planStatus : undefined,
     isTrial: typeof row.isTrial === "boolean" ? row.isTrial : undefined,
+    isPaymentComplete: typeof row.isPaymentComplete === "boolean" ? row.isPaymentComplete : undefined,
   };
 }
 
@@ -533,6 +540,7 @@ export async function registerApplicantWithAppUser(input: RegisterApplicantInput
   appUserId: number;
   planStatus?: string;
   expiryDate?: string;
+  isPaymentComplete?: boolean;
 }> {
   const now = new Date();
   const planType = input.planType === "trial" ? "trial" : "pro";
@@ -664,6 +672,7 @@ export async function registerApplicantWithAppUser(input: RegisterApplicantInput
     appUserId,
     planStatus: typeof applicant.planStatus === "string" ? applicant.planStatus : undefined,
     expiryDate: typeof applicant.expiryDate === "string" ? applicant.expiryDate : expiryDate.toISOString(),
+    isPaymentComplete: typeof appUser.isPaymentComplete === "boolean" ? appUser.isPaymentComplete : false,
   };
 }
 
@@ -714,6 +723,7 @@ export interface UserDetailInfo {
   isTrial?: boolean;
   hasFullAccess?: boolean;
   isAIAllowed?: boolean;
+  isPaymentComplete?: boolean;
 }
 
 /**
@@ -759,6 +769,7 @@ export async function getUserDetailById(appUserId: number): Promise<UserDetailIn
     isTrial: typeof r.isTrial === "boolean" ? r.isTrial : undefined,
     hasFullAccess: typeof r.hasFullAccess === "boolean" ? r.hasFullAccess : undefined,
     isAIAllowed: typeof r.isAIAllowed === "boolean" ? r.isAIAllowed : undefined,
+    isPaymentComplete: typeof r.isPaymentComplete === "boolean" ? r.isPaymentComplete : undefined,
   };
 }
 

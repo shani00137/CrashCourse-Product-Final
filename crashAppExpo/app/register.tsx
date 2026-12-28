@@ -213,6 +213,7 @@ const filteredCourses = courses.filter((c) => {
           phone: mobile.trim(),
           address: address.trim(),
           isAIAllowed: true,
+          isPaymentComplete: false,
         },
         token
       );

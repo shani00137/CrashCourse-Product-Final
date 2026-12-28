@@ -216,6 +216,7 @@ namespace MdLabScience.Controllers
                 appUserTb.Status = true;
                 appUserTb.IsAIAllowed = value.IsAIAllowed ?? true;
                 appUserTb.Source = IsAdmin ? "Staff" : "Self";
+                appUserTb.IsPaymentComplete = IsAdmin ? (value.IsPaymentComplete ?? true) : false;
                 appUserTb.CreateOn = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Pakistan_Standard_Time);
                 db.AppUserTbs.Add(appUserTb);
                 db.SaveChanges();
@@ -226,7 +227,7 @@ namespace MdLabScience.Controllers
                 // server never blocks or fails the signup.
                 NotifyOwnerOfTrialRegistration(value, MaxId, db);
 
-                return Ok(new { succeeded = true, appUserId = MaxId, applicantId = value.ApplicantId, userName = value.UserName, message = "Save Successfully" });
+                return Ok(new { succeeded = true, appUserId = MaxId, applicantId = value.ApplicantId, userName = value.UserName, isPaymentComplete = appUserTb.IsPaymentComplete, message = "Save Successfully" });
             }
         }
 
@@ -325,6 +326,7 @@ namespace MdLabScience.Controllers
                         planStatus = AppUserAccess.Blocked,
                         isTrial = false,
                         hasFullAccess = false,
+                        isPaymentComplete = false,
                         message = "User not found"
                     });
                 }
@@ -363,7 +365,8 @@ namespace MdLabScience.Controllers
                     planStatus = planStatus,
                     isTrial = planStatus == AppUserAccess.Trial,
                     hasFullAccess = planStatus == AppUserAccess.Paid,
-                    isAIAllowed = appUser.IsAIAllowed
+                    isAIAllowed = appUser.IsAIAllowed,
+                    isPaymentComplete = appUser.IsPaymentComplete
                 });
             }
         }
@@ -409,6 +412,10 @@ namespace MdLabScience.Controllers
 
                     applicant.ExpiryDate = toDate;
                     applicant.IsActive = toDate > DateTime.Now;
+                    if (applicant.IsActive == true)
+                    {
+                        appUser.IsPaymentComplete = true;
+                    }
                     db.SaveChanges();
 
                     return Ok(new
@@ -417,7 +424,9 @@ namespace MdLabScience.Controllers
                         message = "Plan updated",
                         registrationDate = applicant.RegistrationDate,
                         expiryDate = applicant.ExpiryDate,
-                        isActive = applicant.IsActive
+                        isActive = applicant.IsActive,
+                        isPaymentComplete = appUser.IsPaymentComplete,
+                        planStatus = AppUserAccess.GetPlanStatus(applicant, appUser)
                     });
                 }
             }
@@ -673,6 +682,7 @@ namespace MdLabScience.Controllers
                         }
                         applicant.ExpiryDate = expiryLocal;
                         applicant.IsActive = expiryLocal > nowLocal;
+                        appUser.IsPaymentComplete = true;
 
                         // Close any open manual request so the admin panel stops
                         // showing a stale "Pending" row.

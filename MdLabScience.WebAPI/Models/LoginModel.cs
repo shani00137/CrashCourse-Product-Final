@@ -19,5 +19,6 @@ namespace HotelManagement.Models
         public bool? IsAIAllowed { get; set; }
         public string? PlanStatus { get; set; }
         public bool? IsTrial { get; set; }
+        public bool? IsPaymentComplete { get; set; }
     }
 }

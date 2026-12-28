@@ -203,17 +203,22 @@ namespace MdLabScience.Controllers
                     // Approval flips the account to Pro: registration→expiry
                     // becomes a full-length subscription, which the app reads
                     // as non-trial (Pro) on the next refresh/login.
-                    DateTime expiry = DateTime.Now.AddMonths(months);
+                    DateTime nowLocal = AppUserAccess.NowLocal();
+                    DateTime expiry = nowLocal.AddMonths(months);
+                    applicant.RegistrationDate = nowLocal;
                     applicant.ExpiryDate = expiry;
                     applicant.IsActive = true;
 
                     request.Status = "Approved";
                     request.ResolvedOn = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Pakistan_Standard_Time);
                     request.ApprovedMonths = months;
-                    db.SaveChanges();
 
-                    // Tell the user their Pro access is active.
                     var appUserRow = db.AppUserTbs.Where(x => x.AppUserId == request.AppUserId).FirstOrDefault();
+                    if (appUserRow != null)
+                    {
+                        appUserRow.IsPaymentComplete = true;
+                    }
+                    db.SaveChanges();
                     if (!string.IsNullOrWhiteSpace(applicant.Email))
                     {
                         string name = ((applicant.FirstName ?? "") + " " + (applicant.LastName ?? "")).Trim();

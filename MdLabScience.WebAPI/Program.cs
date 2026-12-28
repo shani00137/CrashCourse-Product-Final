@@ -223,6 +223,31 @@ try
             END
         ");
 
+            // Existing users default to 1 so nobody who already has access is
+            // suddenly forced back into checkout; self-registration explicitly
+            // writes 0 until Stripe/admin confirms payment.
+            RunMigration("AppUserTb IsPaymentComplete", @"
+            IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('AppUserTb') AND name = 'IsPaymentComplete')
+            BEGIN
+                ALTER TABLE AppUserTb ADD IsPaymentComplete BIT NOT NULL CONSTRAINT DF_AppUserTb_IsPaymentComplete DEFAULT 1 WITH VALUES;
+            END
+        ");
+
+            // Separate batch: SQL Server compiles a batch before running it, so
+            // referencing IsPaymentComplete in the same batch that adds it fails.
+            RunMigration("AppUserTb IsPaymentComplete backfill", @"
+            IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('AppUserTb') AND name = 'IsPaymentComplete')
+            BEGIN
+                UPDATE u
+                SET u.IsPaymentComplete = 0
+                FROM AppUserTb u
+                INNER JOIN ApplicantsTb a ON a.ApplicantId = u.ApplicantId
+                WHERE u.Source = 'Self'
+                  AND ISNULL(a.IsActive, 0) = 0
+                  AND DATEDIFF(SECOND, a.RegistrationDate, a.ExpiryDate) < 300;
+            END
+        ");
+
             RunMigration("ApplicantInvoiceTB discount columns", @"
             IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('ApplicantInvoiceTB') AND name = 'DiscountType')
             BEGIN

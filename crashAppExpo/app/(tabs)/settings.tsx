@@ -93,16 +93,22 @@ export default function SettingsScreen() {
           const planStatus = planStatusFromDetail(detail);
           const isTrial = planStatus === "trial";
           const planExpiry = detail.expiryDate ? detail.expiryDate.slice(0, 10) : undefined;
+          const isPaymentComplete =
+            typeof detail.isPaymentComplete === "boolean"
+              ? detail.isPaymentComplete
+              : planStatus === "paid";
           if (
             planStatus !== user.planStatus ||
             isTrial !== user.isTrial ||
             planExpiry !== user.planExpiry ||
+            isPaymentComplete !== user.isPaymentComplete ||
             (detail.courseId > 0 && detail.courseId !== user.courseId)
           ) {
             updateUser({
               planStatus,
               isTrial,
               planExpiry,
+              isPaymentComplete,
               ...(detail.courseId > 0
                 ? { courseId: detail.courseId, courseName: detail.courseName || user.courseName }
                 : {}),

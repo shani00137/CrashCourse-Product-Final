@@ -18,5 +18,6 @@ namespace MdLabScience.Models
         public string ImageUrl { get; set; }
         public bool? IsAIAllowed { get; set; }
         public string Source { get; set; }
+        public bool? IsPaymentComplete { get; set; }
     }
 }

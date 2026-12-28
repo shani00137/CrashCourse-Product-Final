@@ -15,5 +15,6 @@ namespace MdLabScience.DbContext
         public string? Token { get; set; }
         public bool? IsAIAllowed { get; set; }
         public string? Source { get; set; }
+        public bool IsPaymentComplete { get; set; } = true;
     }
 }

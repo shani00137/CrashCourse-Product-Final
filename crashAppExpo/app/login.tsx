@@ -54,6 +54,7 @@ export default function LoginScreen() {
       let planStatus: PlanStatus =
         normalizePlanStatus(result.planStatus) ?? (result.isTrial ? "trial" : "paid");
       let planExpiry: string | undefined;
+      let isPaymentComplete: boolean | undefined = result.isPaymentComplete;
       try {
         const detail = result.appUserId
           ? await getUserDetailById(result.appUserId)
@@ -65,12 +66,15 @@ export default function LoginScreen() {
         if (detail) {
           planStatus = planStatusFromDetail(detail);
           if (detail.expiryDate) planExpiry = detail.expiryDate.slice(0, 10);
+          if (typeof detail.isPaymentComplete === "boolean") {
+            isPaymentComplete = detail.isPaymentComplete;
+          }
         }
       } catch {
         // Course details are a nice-to-have; login still succeeds without them.
       }
       const isTrial = planStatus === "trial";
-login(
+      login(
         {
           name: result.name || username.trim(),
           isGuest: false,
@@ -86,10 +90,25 @@ login(
           phone: result.mobile || "",
           address: result.address || "",
           isAIAllowed: result.isAIAllowed,
+          isPaymentComplete,
         },
         result.userToken
       );
-      router.replace("/(tabs)/dashboard");
+      if (
+        planStatus !== "blocked" &&
+        !isTrial &&
+        (planStatus === "pending" || isPaymentComplete === false)
+      ) {
+        router.replace({
+          pathname: "/upgrade",
+          params:
+            courseId && courseId > 0
+              ? { courseId: String(courseId), courseName: courseName || "" }
+              : {},
+        });
+      } else {
+        router.replace("/(tabs)/dashboard");
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Login failed. Please try again.");
     } finally {

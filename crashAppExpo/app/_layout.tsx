@@ -7,6 +7,7 @@ import { StripeProvider } from "@stripe/stripe-react-native";
 import { AppProvider } from "@/context/AppContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import AccountBlockWatchdog from "@/components/AccountBlockWatchdog";
+import PendingPaymentGate from "@/components/PendingPaymentGate";
 import UpdatePrompt from "@/components/UpdatePrompt";
 import { addNotificationResponseReceivedListener } from "@/services/notifications";
 import { STRIPE_MERCHANT_COUNTRY, STRIPE_PUBLISHABLE_KEY } from "@/constants/payments";
@@ -41,6 +42,7 @@ export default function RootLayout() {
         <ThemeProvider>
           <AppProvider>
             <AccountBlockWatchdog />
+            <PendingPaymentGate />
             <UpdatePrompt />
             {/* Brand headers are red gradients in both modes, so the bar keeps
                 light content (per expo-status-bar v57 docs: "light" = light text). */}

@@ -20,8 +20,10 @@ import {
   confirmStripePayment,
   getStripePlan,
   getUserDetailById,
+  getActiveCourses,
   requestProUpgrade,
   type StripePlanInfo,
+  type CourseInfo,
 } from "@/services/api";
 import {
   formatStripeAmount,
@@ -54,7 +56,7 @@ const USE_GOOGLE_PAY = GOOGLE_PAY_ENABLED && Platform.OS === "android";
 export default function UpgradeScreen() {
   const { colors, gradients } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const { user, updateUser } = useApp();
+  const { user, updateUser, logout } = useApp();
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   // When the user buys a course from the course store we arrive with
@@ -67,10 +69,10 @@ export default function UpgradeScreen() {
     coursePrice?: string;
     durationDays?: string;
   }>();
-  const selectedCourseId = Number(params.courseId) || 0;
-  const selectedCourseName = (params.courseName ?? "").trim();
-  const selectedCourseRate = Number(params.coursePrice) || 0;
-  const selectedDurationDays = [30, 45, 60, 90].includes(Number(params.durationDays))
+  const paramCourseId = Number(params.courseId) || 0;
+  const paramCourseName = (params.courseName ?? "").trim();
+  const paramCourseRate = Number(params.coursePrice) || 0;
+  const paramDurationDays = [30, 45, 60, 90].includes(Number(params.durationDays))
     ? Number(params.durationDays)
     : undefined;
 
@@ -80,6 +82,10 @@ export default function UpgradeScreen() {
   const [status, setStatus] = useState<Status>(null);
   // Optional AI Assistant add-on ($10 static) the user can add at checkout.
   const [addAI, setAddAI] = useState(false);
+  const [courses, setCourses] = useState<CourseInfo[]>([]);
+  const [pickedCourseId, setPickedCourseId] = useState<number>(0);
+  const [coursesLoading, setCoursesLoading] = useState(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // The publishable key the SDK was initialized with; the backend can override
   // the env fallback at runtime via GET /Stripe/Plan.
@@ -120,12 +126,96 @@ export default function UpgradeScreen() {
     };
   }, []);
 
+  const currentPlanStatus = getEffectivePlanStatus(user);
+  const needsPayment =
+    signedIn &&
+    currentPlanStatus !== "trial" &&
+    currentPlanStatus !== "blocked" &&
+    (currentPlanStatus === "pending" || user?.isPaymentComplete === false);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    let mounted = true;
+    setCoursesLoading(true);
+    getActiveCourses()
+      .then((list) => {
+        if (!mounted) return;
+        setCourses(list);
+        if (needsPayment) {
+          setPickedCourseId((prev) =>
+            prev > 0
+              ? prev
+              : list.some((c) => c.courseId === user?.courseId)
+                ? (user?.courseId ?? 0)
+                : (list[0]?.courseId ?? 0)
+          );
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setCoursesLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [signedIn, needsPayment, user?.courseId]);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
+
   const effectiveCheckoutCourseId =
-    selectedCourseId > 0
-      ? selectedCourseId
-      : getEffectivePlanStatus(user) === "pending" && (user?.courseId ?? 0) > 0
-        ? (user?.courseId ?? 0)
-        : 0;
+    paramCourseId > 0
+      ? paramCourseId
+      : pickedCourseId > 0
+        ? pickedCourseId
+        : needsPayment && (user?.courseId ?? 0) > 0
+          ? (user?.courseId ?? 0)
+          : 0;
+  const activeCourseObj = courses.find(
+    (c) => c.courseId === effectiveCheckoutCourseId
+  );
+  const checkoutCourseName =
+    paramCourseId > 0
+      ? paramCourseName
+      : activeCourseObj?.courseName ||
+        (effectiveCheckoutCourseId > 0 &&
+        effectiveCheckoutCourseId === user?.courseId
+          ? user?.courseName || ""
+          : "");
+  const checkoutDurationDays =
+    paramDurationDays ?? (effectiveCheckoutCourseId > 0 ? 30 : undefined);
+
+  const courseRateForDuration = (
+    c: CourseInfo | undefined,
+    days?: number
+  ): number => {
+    if (!c) return 0;
+    const raw =
+      days === 30
+        ? c.price30Days
+        : days === 45
+          ? c.price45Days
+          : days === 60
+            ? c.price60Days
+            : days === 90
+              ? c.price90Days
+              : 0;
+    const base = Number(raw) > 0 ? Number(raw) : Number(c.saleRate ?? 0);
+    const discount = Math.min(100, Math.max(0, Number(c.discount ?? 0)));
+    return discount > 0
+      ? Math.round(base * (1 - discount / 100) * 100) / 100
+      : base;
+  };
+
+  const checkoutCourseRate =
+    paramCourseId > 0 && paramCourseRate > 0
+      ? paramCourseRate
+      : activeCourseObj
+        ? courseRateForDuration(activeCourseObj, checkoutDurationDays)
+        : paramCourseRate;
 
   const confirm = async (paymentIntentId: string) => {
     setStatus({ kind: "info", text: "Confirming your payment…" });
@@ -135,7 +225,7 @@ export default function UpgradeScreen() {
         paymentIntentId: paymentIntentId || undefined,
         courseId: effectiveCheckoutCourseId || undefined,
         includeAIAssistant: addAI || undefined,
-        durationDays: selectedDurationDays,
+        durationDays: checkoutDurationDays,
       });
 
       if (res.verified) {
@@ -149,11 +239,15 @@ export default function UpgradeScreen() {
         updateUser({
           planStatus: nextPlanStatus,
           isTrial: nextPlanStatus === "trial",
+          isPaymentComplete:
+            detail && typeof detail.isPaymentComplete === "boolean"
+              ? detail.isPaymentComplete
+              : nextPlanStatus === "paid",
           planExpiry: rawExpiry ? rawExpiry.slice(0, 10) : undefined,
           ...(detail && detail.courseId > 0
             ? { courseId: detail.courseId, courseName: detail.courseName || user?.courseName }
             : effectiveCheckoutCourseId > 0
-              ? { courseId: effectiveCheckoutCourseId, courseName: selectedCourseName || user?.courseName }
+              ? { courseId: effectiveCheckoutCourseId, courseName: checkoutCourseName || user?.courseName }
               : {}),
           ...(res.isAIAllowed || addAI
             ? { isAIAllowed: true }
@@ -163,14 +257,20 @@ export default function UpgradeScreen() {
         });
         setBusy(false);
         setStatus({
-          kind: "success",
+          kind: nextPlanStatus === "paid" ? "success" : "pending",
           text:
             nextPlanStatus === "paid"
               ? (effectiveCheckoutCourseId > 0 ? "Course unlocked!" : "Welcome to Pro!") +
                 (addAI ? " AI Assistant enabled." : " Enjoy full access.")
-              : "Payment confirmed!",
+              : res.message ||
+                "Payment received. Your access is still being confirmed and will appear once payment verification completes.",
         });
-        setTimeout(() => router.replace("/(tabs)/dashboard"), 1000);
+        if (nextPlanStatus === "paid") {
+          redirectTimerRef.current = setTimeout(
+            () => router.replace("/(tabs)/dashboard"),
+            1000
+          );
+        }
       } else if (res.pending) {
         setBusy(false);
         setStatus({
@@ -208,7 +308,7 @@ export default function UpgradeScreen() {
         appUserId: user.appUserId,
         courseId: effectiveCheckoutCourseId || undefined,
         includeAIAssistant: addAI || undefined,
-        durationDays: selectedDurationDays,
+        durationDays: checkoutDurationDays,
       });
 
       if (!res.succeeded || !res.clientSecret) {
@@ -304,8 +404,8 @@ export default function UpgradeScreen() {
   // price the backend reports. Both are rendered as minor units by
   // formatStripeAmount, so the rate is converted here.
   const baseAmountCents =
-    selectedCourseId > 0 && selectedCourseRate > 0
-      ? Math.round(selectedCourseRate * 100)
+    effectiveCheckoutCourseId > 0
+      ? Math.round(checkoutCourseRate * 100)
       : plan?.amountCents ?? 0;
 
   const aiAmountCents = plan?.aiAssistantAmountCents ?? 0;
@@ -320,8 +420,8 @@ export default function UpgradeScreen() {
     totalAmountCents > 0 ? formatStripeAmount(totalAmountCents, currency) : "—";
 
   const buttonLabel =
-    selectedCourseId > 0
-      ? `Buy course — ${priceLabel}`
+    effectiveCheckoutCourseId > 0
+      ? `Pay now — ${priceLabel}`
       : `Subscribe to Pro — ${priceLabel}`;
 
   return (
@@ -354,21 +454,23 @@ export default function UpgradeScreen() {
           </View>
 
           <Text style={styles.heroTitle}>
-            {selectedCourseId > 0 ? "Unlock this course" : "Unlock everything"}
+            {effectiveCheckoutCourseId > 0 ? "Complete your payment" : "Unlock everything"}
           </Text>
           <Text style={styles.heroSubtitle}>
-            {selectedCourseId > 0
-              ? `Pay once for full access to ${
-                  selectedCourseName || "this course"
-                } and every other course, test and study tool.`
-              : "Subscribe to Pro and get unlimited access to every course, test and study tool."}
+            {needsPayment
+              ? "Your account is registered and inactive until payment is completed. Complete payment below to activate Pro access."
+              : effectiveCheckoutCourseId > 0
+                ? `Pay once for full access to ${
+                    checkoutCourseName || "this course"
+                  } and every other course, test and study tool.`
+                : "Subscribe to Pro and get unlimited access to every course, test and study tool."}
           </Text>
 
-          {selectedCourseId > 0 ? (
+          {effectiveCheckoutCourseId > 0 ? (
             <View style={styles.courseChip}>
               <Ionicons name="book-outline" size={13} color={colors.white} />
               <Text style={styles.courseChipText} numberOfLines={1}>
-                {selectedCourseName || "Selected course"}
+                {checkoutCourseName || "Selected course"}
               </Text>
             </View>
           ) : null}
@@ -405,9 +507,55 @@ export default function UpgradeScreen() {
             ))}
           </View>
 
+          {signedIn && paramCourseId === 0 && needsPayment ? (
+            <>
+              <Text style={styles.sectionTitle}>Choose your course</Text>
+              {coursesLoading && courses.length === 0 ? (
+                <View style={styles.loadingBox}>
+                  <ActivityIndicator color={colors.primary} />
+                  <Text style={styles.loadingText}>Loading courses…</Text>
+                </View>
+              ) : courses.length > 0 ? (
+                <View style={{ gap: 8 }}>
+                  {courses.map((c) => {
+                    const selected = c.courseId === effectiveCheckoutCourseId;
+                    return (
+                      <TouchableOpacity
+                        key={c.courseId}
+                        style={[
+                          styles.planCard,
+                          selected && styles.planCardSelected,
+                        ]}
+                        onPress={() => setPickedCourseId(c.courseId)}
+                        activeOpacity={0.85}
+                        disabled={busy}
+                      >
+                        <View style={[styles.planRadio, selected && styles.planRadioSelected]}>
+                          {selected ? (
+                            <Ionicons name="checkmark" size={13} color={colors.white} />
+                          ) : null}
+                        </View>
+                        <View style={styles.planTextBlock}>
+                          <Text style={styles.planTitle}>{c.courseName || "Course"}</Text>
+                          <Text style={styles.planPeriod}>30 days of full access</Text>
+                        </View>
+                        <Text style={styles.planPrice}>
+                          {formatStripeAmount(
+                            Math.round(courseRateForDuration(c, 30) * 100),
+                            currency
+                          )}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </>
+          ) : null}
+
           {/* Plan */}
           <Text style={styles.sectionTitle}>
-            {selectedCourseId > 0 ? "Your purchase" : "Your plan"}
+            {effectiveCheckoutCourseId > 0 ? "Your purchase" : "Your plan"}
           </Text>
 
           {planLoading ? (
@@ -422,13 +570,14 @@ export default function UpgradeScreen() {
               </View>
               <View style={styles.planTextBlock}>
                 <Text style={styles.planTitle}>
-                  {selectedCourseId > 0
-                    ? selectedCourseName || "Course access"
+                  {effectiveCheckoutCourseId > 0
+                    ? checkoutCourseName || "Course access"
                     : "Pro · Monthly"}
                 </Text>
                 <Text style={styles.planPeriod}>
-                  {plan?.months === 1 ? "1 month" : `${plan?.months ?? 1} months`} of
-                  full access
+                  {effectiveCheckoutCourseId > 0
+                    ? `${checkoutDurationDays ?? 30} days of full access`
+                    : `${plan?.months === 1 ? "1 month" : `${plan?.months ?? 1} months`} of full access`}
                 </Text>
               </View>
               <Text style={styles.planPrice}>{basePriceLabel}</Text>
@@ -471,7 +620,7 @@ export default function UpgradeScreen() {
             <View style={styles.summaryBox}>
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>
-                  {selectedCourseId > 0 ? "Course" : "Pro plan"}
+                  {effectiveCheckoutCourseId > 0 ? "Course" : "Pro plan"}
                 </Text>
                 <Text style={styles.summaryValue}>{basePriceLabel}</Text>
               </View>
@@ -567,6 +716,19 @@ export default function UpgradeScreen() {
                   <Text style={styles.primaryButtonText}>Request Manual Upgrade</Text>
                 </>
               )}
+            </TouchableOpacity>
+          ) : null}
+
+          {needsPayment ? (
+            <TouchableOpacity
+              onPress={() => {
+                logout();
+                router.replace("/login");
+              }}
+              activeOpacity={0.8}
+              style={{ alignItems: "center", paddingVertical: 12 }}
+            >
+              <Text style={styles.cardText}>Log out</Text>
             </TouchableOpacity>
           ) : null}
 

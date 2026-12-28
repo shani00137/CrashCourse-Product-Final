@@ -118,6 +118,14 @@ async function getPublicServices() {
     .filter(service => service.serviceId > 0 && service.serviceName);
 }
 
+function updateClientSession(patch) {
+  const current = readSession();
+  if (!current) return null;
+  const next = { ...current, ...(patch || {}) };
+  writeSession(next);
+  return next;
+}
+
 function isTrialByDates(registrationDate, expiryDate) {
   if (!registrationDate || !expiryDate) return false;
   const start = new Date(registrationDate).getTime();
@@ -128,10 +136,41 @@ function isTrialByDates(registrationDate, expiryDate) {
   return spanDays > 0 && spanDays <= 6;
 }
 
+function normalizePlanStatus(value) {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase();
+  return ["pending", "trial", "paid", "expired", "blocked"].includes(normalized)
+    ? normalized
+    : undefined;
+}
+
+function resolvePlanStatus(info) {
+  if (!info || typeof info !== "object") return undefined;
+  const fromServer = normalizePlanStatus(info.planStatus);
+  if (fromServer) return fromServer;
+  if (info.status === false) return "blocked";
+  if (info.isPaymentComplete === false) {
+    return isTrialByDates(info.registrationDate, info.expiryDate) ? "trial" : "pending";
+  }
+  if (isTrialByDates(info.registrationDate, info.expiryDate)) return "trial";
+  if (info.expiryDate && new Date(info.expiryDate).getTime() <= Date.now()) {
+    return "expired";
+  }
+  return "paid";
+}
+
+function isPaymentPending(info) {
+  if (!info) return false;
+  const status = resolvePlanStatus(info);
+  if (status === "trial" || status === "blocked") return false;
+  if (status === "pending") return true;
+  return info.isPaymentComplete === false && status !== "paid";
+}
+
 async function getClientUserDetail(appUserId) {
   const data = await clientFetch(`/api/AppUser/api/AppUser/GetDetailOfUserById/${appUserId}`);
   if (!data || typeof data !== "object") return null;
-  return {
+  const base = {
     appUserId: Number(data.appUserId) || Number(appUserId) || 0,
     applicantId: Number(data.applicantId) || 0,
     userName: typeof data.userName === "string" ? data.userName : "",
@@ -141,8 +180,29 @@ async function getClientUserDetail(appUserId) {
     deviceId: typeof data.deviceId === "string" ? data.deviceId : "",
     registrationDate: typeof data.registrationDate === "string" ? data.registrationDate : "",
     expiryDate: typeof data.expiryDate === "string" ? data.expiryDate : "",
-    isActive: typeof data.isActive === "boolean" ? data.isActive : true
+    isActive: typeof data.isActive === "boolean" ? data.isActive : true,
+    planStatus: normalizePlanStatus(data.planStatus),
+    isPaymentComplete: typeof data.isPaymentComplete === "boolean" ? data.isPaymentComplete : undefined
   };
+  const planStatus = resolvePlanStatus(base) || "paid";
+  const detail = {
+    ...base,
+    planStatus,
+    isTrial: planStatus === "trial",
+    hasFullAccess: planStatus === "paid",
+    isAIAllowed: typeof data.isAIAllowed === "boolean" ? data.isAIAllowed : undefined
+  };
+  const current = getClientSession();
+  if (current && Number(current.appUserId) === detail.appUserId) {
+    updateClientSession({
+      planStatus: detail.planStatus,
+      isTrial: detail.isTrial,
+      ...(typeof detail.isPaymentComplete === "boolean"
+        ? { isPaymentComplete: detail.isPaymentComplete }
+        : {})
+    });
+  }
+  return detail;
 }
 
 async function getClientCourses(appUserId) {
@@ -187,6 +247,7 @@ async function loginClient({ username, password }) {
         : "Invalid username or password."
     );
   }
+  const planStatus = normalizePlanStatus(row.planStatus);
   const session = {
     token: row.userToken,
     appUserId: Number(row.appUserId) || 0,
@@ -195,15 +256,26 @@ async function loginClient({ username, password }) {
     name: typeof row.name === "string" ? row.name : "",
     email: typeof row.email === "string" ? row.email : "",
     mobile: typeof row.mobile === "string" ? row.mobile : "",
-    address: typeof row.address === "string" ? row.address : ""
+    address: typeof row.address === "string" ? row.address : "",
+    planStatus,
+    isTrial: row.isTrial === true || planStatus === "trial",
+    isPaymentComplete: typeof row.isPaymentComplete === "boolean" ? row.isPaymentComplete : undefined
   };
+  session.planStatus = session.planStatus || resolvePlanStatus(session);
+  const previous = getClientSession();
+  if (previous && Number(previous.appUserId) === session.appUserId && Number(previous.courseId) > 0) {
+    session.courseId = Number(previous.courseId);
+    session.courseName = typeof previous.courseName === "string" ? previous.courseName : "";
+  }
   writeSession(session);
   return session;
 }
 
 async function registerClient(input) {
   const now = new Date();
-  const durationDays = [30, 45, 60, 90].includes(Number(input.durationDays)) ? Number(input.durationDays) : 30;
+  const planType = input.planType === "trial" ? "trial" : "pro";
+  const isTrial = planType === "trial";
+  const durationDays = isTrial ? 5 : 0;
   const expiryDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
   const registrationNo = `WEB-${Date.now().toString().slice(-6)}`;
   const courseArray = input.courseName
@@ -239,7 +311,8 @@ async function registerClient(input) {
       countryId: input.countryId,
       courseId: input.courseId,
       courseName: courseArray,
-      isActive: true,
+      isActive: isTrial,
+      planType,
       course: input.courseName || "",
       appUserId: 0,
       messages: 0,
@@ -285,7 +358,8 @@ async function registerClient(input) {
       countryId: input.countryId,
       courseId: input.courseId,
       courseName: courseArray,
-      isActive: true,
+      isActive: isTrial,
+      isPaymentComplete: false,
       course: input.courseName || "",
       messages: 0,
       courseMD: {
@@ -324,7 +398,14 @@ async function registerClient(input) {
   }
 
   try {
-    return await loginClient({ username: input.userName, password: input.password });
+    const session = await loginClient({ username: input.userName, password: input.password });
+    return updateClientSession({
+      courseId: Number(input.courseId) || 0,
+      courseName: input.courseName || "",
+      planStatus: normalizePlanStatus(applicant.planStatus) || session.planStatus || (isTrial ? "trial" : "pending"),
+      isPaymentComplete:
+        typeof appUser.isPaymentComplete === "boolean" ? appUser.isPaymentComplete : false
+    }) || session;
   } catch {
     throw new Error(
       "Your account was created, but we couldn't sign you in automatically. Use “Already registered? Sign in” with your username and password."
@@ -383,10 +464,29 @@ async function confirmPayment({ appUserId, paymentIntentId, courseId, includeAIA
     })
   });
   const result = data && typeof data === "object" ? data : {};
+  const planStatus = normalizePlanStatus(result.planStatus);
+  const isPaymentComplete =
+    typeof result.isPaymentComplete === "boolean"
+      ? result.isPaymentComplete
+      : planStatus === "paid"
+        ? true
+        : undefined;
+  if (result.succeeded === true && result.verified === true) {
+    updateClientSession({
+      ...(planStatus ? { planStatus } : {}),
+      ...(typeof isPaymentComplete === "boolean" ? { isPaymentComplete } : {}),
+      ...(typeof result.isAIAllowed === "boolean" ? { isAIAllowed: result.isAIAllowed } : {})
+    });
+  }
   return {
     succeeded: result.succeeded === true,
     verified: result.verified === true,
     pending: result.pending === true,
+    isActive: typeof result.isActive === "boolean" ? result.isActive : undefined,
+    isPaymentComplete,
+    planStatus,
+    expiryDate: typeof result.expiryDate === "string" ? result.expiryDate : undefined,
+    isAIAllowed: typeof result.isAIAllowed === "boolean" ? result.isAIAllowed : undefined,
     message: typeof result.message === "string" ? result.message : ""
   };
 }
@@ -446,8 +546,11 @@ export {
   getPublicServices,
   getStripe,
   getStripePlan,
+  isPaymentPending,
   isTrialByDates,
   loginClient,
   registerClient,
-  resolveAssetUrl
+  resolveAssetUrl,
+  resolvePlanStatus,
+  updateClientSession
 };

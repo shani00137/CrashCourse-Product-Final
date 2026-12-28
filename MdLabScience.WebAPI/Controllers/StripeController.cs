@@ -273,6 +273,7 @@ namespace MdLabScience.Controllers
                                 verified = true,
                                 pending = false,
                                 isActive = applicant.IsActive,
+                                isPaymentComplete = appUser.IsPaymentComplete,
                                 planStatus = AppUserAccess.GetPlanStatus(applicant, appUser),
                                 expiryDate = applicant.ExpiryDate,
                                 message = "Free course added to your account."
@@ -372,6 +373,7 @@ namespace MdLabScience.Controllers
                                 verified = true,
                                 pending = false,
                                 isActive = applicant.IsActive,
+                                isPaymentComplete = appUser.IsPaymentComplete,
                                 isAIAllowed = includeAI ? true : (bool?)null,
                                 planStatus = planStatus,
                                 expiryDate = applicant.ExpiryDate,
@@ -655,11 +657,13 @@ namespace MdLabScience.Controllers
                     : nowLocal.AddMonths(months > 0 ? months : 1);
                 applicant.IsActive = applicant.ExpiryDate > nowLocal;
 
-                // A paid AI Assistant add-on enables AI for this mobile user.
-                if (includeAIAssistant)
+                // Payment is verified at this point: mark payment complete so
+                // the account leaves Pending and never bounces back to checkout.
+                var appUser = db.AppUserTbs.Where(x => x.AppUserId == appUserId).FirstOrDefault();
+                if (appUser != null)
                 {
-                    var appUser = db.AppUserTbs.Where(x => x.AppUserId == appUserId).FirstOrDefault();
-                    if (appUser != null)
+                    appUser.IsPaymentComplete = true;
+                    if (includeAIAssistant)
                     {
                         appUser.IsAIAllowed = true;
                     }
